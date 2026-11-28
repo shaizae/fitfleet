@@ -17,37 +17,22 @@ The code is in `fitfleet/tracking/`. It has no dependencies beyond the standard 
 
 ## 1. What gets tracked
 
-### `fitfleet run` / `Experiment.run()`
-
-```
-Experiment exp.json                         (level 0, the execution)
-├── Prepare output folder
-├── Load data
-├── Configure run
-│   └── Feature selection                   (when [feature_selection] uses a score function)
-├── Train and validate
-│   └── k_folds | train_test_split | leave_one_out
-│       ├── Share data with workers
-│       ├── Compute folds / Split rows
-│       └── Search (grid search | random search | halving search | forward/backward feature selection)
-│           └── Train batch: <round>        (one per pool batch: each halving round, each greedy step)
-│               └── Task: <Model> #<id>     (the configuration that failed; every task with task_records=True)
-├── Rank results and write CSV
-├── Refit best models
-├── Experiment PDF report                   (runs on the background report thread)
-│   └── Plot: <title>                       (only plots that failed)
-├── Save models
-├── Finish PDF reports
-└── PDF report: #<n> <Model>
-```
-
-All top-level stages are planned when the run starts. If one fails, the stages that never ran are
-reported as **SKIPPED**, together with the stage that stopped them.
-
 ### Python API
 
-`Classification` / `Regression`: `k_folds()`, `train_test_split()` and `leave_one_out()` are tracked
-with the same sub-stages. `feature_selection()` and `brute_force_features()` are tracked too.
+`Classification` / `Regression`: `k_folds()`, `train_test_split()`, `leave_one_out()` and
+`leave_one_group_out()` are tracked:
+
+```
+k_folds | train_test_split | leave_one_out | leave_one_group_out
+├── Share data with workers
+├── Compute folds / Split rows
+└── Search (grid search | random search | halving search | forward/backward feature selection)
+    └── Train batch: <round>        (one per pool batch: each halving round, each greedy step)
+        └── Task: <Model> #<id>     (the configuration that failed; every task with task_records=True)
+```
+
+Stages planned with `tracker.plan()` that never ran because an earlier one failed are reported as
+**SKIPPED**, together with the stage that stopped them. `feature_selection()` and `brute_force_features()` are tracked too.
 If no tracker is active, each run creates its own tracker with console output off. You read it
 through the run's three log properties (see section 4):
 
@@ -61,11 +46,6 @@ print(run.execution_log)      # the whole log: summary + stage tree
 `FeatureResearch`: `single_feature_score`, `model_importance`, `permutation_importance`,
 `random_probe`, `leakage_check`, `report`, `recommend` and `save_report` become stages when a
 tracker is active. Without one they are plain method calls.
-
-### `fitfleet predict`
-
-The stages are Load model, Read data, Predict and Write predictions. Their console lines and the
-summary go to **stderr**, so the predictions CSV on stdout stays clean.
 
 ---
 
@@ -121,45 +101,35 @@ names the stages they stopped.
 
 ## 3. Outputs
 
-`fitfleet run` writes these files into the run folder (`runs/<date_time>/`):
+An `ExecutionTracker(output_dir=...)` writes these files into its folder:
 
 | File | For | Written |
 |---|---|---|
-| console (stdout, through the experiment's `log`) | real-time monitoring: one line per stage start and end, then the summary | live |
+| console (`console=`, stdout by default) | real-time monitoring: one line per stage start and end, then the summary | live |
 | `execution_<id>.log` | developers: every transition with ids, pid, thread, module, timing, metadata and full tracebacks, then the summary and the tree | live, flushed per line |
 | `execution_<id>.jsonl` | programs: one JSON event per line (`stage_started`, `stage_finished`, `execution_finished`) | live, flushed per line |
 | `execution_<id>.json` | programs: the final records and the summary as one document | at the end |
 | `execution_<id>_summary.txt` | everyone: the summary and the stage tree | at the end |
 | experiment PDF and per-model PDFs, **Execution Summary** section | readers of the report: result, counts, failed stages with location and reason, skipped stages, the stage tree (no tracebacks) | when the PDF is rendered |
 
-The experiment PDF is rendered in the background while the models are saved. Its Execution
-Summary therefore covers the stages up to the point the report started; the section says so. The
-complete summary is in `execution_<id>_summary.txt`.
-
-The run folder is now created before the data is loaded. A run that fails while loading data
-still leaves a folder with its execution logs.
-
 ---
 
 ## 4. Inspecting results: users
 
-```console
-$ fitfleet run experiment.toml                 # live stage lines + summary at the end
-$ fitfleet run experiment.toml -v              # developer view: tracebacks and metadata on the console
-
-$ fitfleet log runs/2026-11-12_10-00-00        # summary + stage tree (exit code 1 if it did not pass)
-$ fitfleet log runs/... --status fail          # only failed stages, with reason and location
-$ fitfleet log runs/... --status skip --status cancel
-$ fitfleet log runs/... --stage "train batch"  # by name (substring, case-insensitive)
-$ fitfleet log runs/... --module fitfleet.base  # by module
-$ fitfleet log runs/... --level 1              # one level; or a range: --level 1:2, --level 2:
-$ fitfleet log runs/... --since 2026-11-12T10:05 --until 2026-11-12T10:10
-$ fitfleet log runs/... --error-type MemoryError
-$ fitfleet log runs/ --execution-id 7b81       # a folder that holds several executions
-$ fitfleet log runs/... --expand "Train and validate" --depth 2   # expand one stage
-$ fitfleet log runs/... --details "Task: SVC #12"                 # everything about one stage
-$ fitfleet log runs/... --status fail --json   # matching records as JSON
-$ fitfleet log runs/... --ids                  # show stage ids (usable with --expand / --details)
+```python
+log = ExecutionLog.load("logs")                # a tracker's output folder, or an execution_<id>.json / .jsonl file
+print(log)                                     # summary + stage tree
+log.outcome                                    # "PASSED", "FAILED", ...
+log.filter(status="fail")                      # only failed stages, with reason and location
+log.filter(status=["skip", "cancel"])
+log.filter(stage_name="train batch")           # by name (substring, case-insensitive)
+log.filter(module="fitfleet.base")             # by module
+log.filter(level=1)                            # one level; or a range: level=(1, 2), level=(2, None)
+log.filter(since="2026-11-12T10:05", until="2026-11-12T10:10")
+log.filter(error_type="MemoryError")
+log.filter(execution_id="7b81")                # a folder that holds several executions
+log.find("Task: SVC #12")                      # one stage, by id or name
+[r.to_dict() for r in log.filter(status="fail")]   # matching records as JSON-ready dicts
 ```
 
 A failed run's summary looks like this:
@@ -167,27 +137,27 @@ A failed run's summary looks like this:
 ```text
 EXECUTION SUMMARY
 ============================================================
-Execution    : Experiment bad.json
-Execution ID : e9bc5545d6c7
+Execution    : My experiment
+Execution ID : 3b259db01e4b
 Result       : FAILED
-Total stages : 9
+Total stages : 3
 
-PASSED:    1
+PASSED:    0
 FAILED:    1
-SKIPPED:   7
+SKIPPED:   2
 
 Total execution time: 0.01 seconds
 
 FAILED STAGES:
 1. Load data
-   Where   : Experiment bad.json > Load data
-   Location: config.py:494 in read_table  (module fitfleet.config)
-   Error   : ConfigError
-   Reason  : The experiment configuration or its data is invalid: data file not found: ...\missing.csv
-   Also stopped: Experiment bad.json
+   Where   : My experiment > Load data
+   Location: common.py:930 in get_handle  (module __main__)
+   Error   : FileNotFoundError
+   Reason  : A required file or folder was not found: [Errno 2] No such file or directory: 'missing.csv'
+   Also stopped: My experiment
 
 SKIPPED STAGES:
-1. Configure run
+1. Train
    Reason: Not run because 'Load data' failed.
 ...
 ```
@@ -213,8 +183,8 @@ They describe the last run; before any run they raise `RuntimeError`. The JSON h
 `ExecutionLog.load()` reads it back. The files are named `execution-log_...` and not
 `execution_...`, so `ExecutionLog.load(folder)` does not read them as a second execution.
 
-These three are the only Python API for outputting a log. For a log on disk (a run folder of
-`fitfleet run`, or the `output_dir` of your own `ExecutionTracker`), use `fitfleet log <folder>`.
+These three are the only Python API for outputting a log. For a log on disk (the `output_dir` of
+your own `ExecutionTracker`), use `ExecutionLog.load(folder)`.
 
 **PDF reports add it automatically.** The log of the run they came from becomes the
 **Execution Summary** section (no separate execution-log file is written; `run.save_pdf_log`
@@ -233,7 +203,7 @@ A saved (pickled) result does not keep its tracker.
 ```python
 from fitfleet import ExecutionLog
 
-log = ExecutionLog.load("runs/2026-11-12_10-00-00")    # folder, .json or .jsonl (even a crashed run)
+log = ExecutionLog.load("logs")                         # folder, .json or .jsonl (even a crashed run)
 for record in log.filter(status="FAILED", root_causes_only=True):
     print(record.location, record.reason)
 log.filter(module="fitfleet.base", level=(2, None), since="2026-11-12T10:00")

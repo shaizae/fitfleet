@@ -1,5 +1,4 @@
 """Wide categorical columns, ordinal and date columns, id-like columns, FeatureResearch on mixed data."""
-import json
 import warnings
 
 import numpy as np
@@ -10,7 +9,6 @@ from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.preprocessing import OneHotEncoder, TargetEncoder
 
 from fitfleet.classification import Classification
-from fitfleet.cli import main
 from fitfleet.encoding import DateParts, build_encoder
 from fitfleet.feature_research import FeatureResearch
 from fitfleet.model import load
@@ -175,22 +173,3 @@ def test_feature_research_scores_categorical_and_date_columns():
     importance = research.model_importance()
     assert set(importance.index) == {"shop", "size", "date", "temp"}
     assert research.skipped == ["shop", "size", "date"]  # still left out of the purely statistical methods
-
-
-# ---------------------------------------------------------------- config
-def test_config_with_ordinal_and_date_columns(tmp_path):
-    X, y = shops()
-    X.assign(sales=y, date=X["date"].dt.strftime("%Y-%m-%d")).to_csv(tmp_path / "shops.csv", index=False)
-    raw = {
-        "data": {"path": "shops.csv", "target": "sales", "task": "regression"},
-        "columns": {"ordinal": {"size": ["S", "M", "L"]}, "datetime": ["date"], "max_onehot": 20},
-        "run": {"validation": "k_folds", "n_splits": 3, "random_state": 0, "processes": 2},
-        "models": [{"name": "Ridge"}, {"name": "RandomForestRegressor", "params": {"n_estimators": 30}}],
-        "output": {"dir": "runs", "keep": 1, "report": False},
-    }
-    (tmp_path / "exp.json").write_text(json.dumps(raw), encoding="utf-8")
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        assert main(["run", str(tmp_path / "exp.json")]) == 0
-    board = pd.read_csv(next((tmp_path / "runs").iterdir()) / "leaderboard.csv")
-    assert board.loc[0, "r2"] > 0.7

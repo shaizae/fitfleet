@@ -10,7 +10,6 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier
 
 from fitfleet import Classification, FilteringCriteriaClassification, FilteringCriteriaRegression, Regression
-from fitfleet.config import ConfigError, Experiment
 from fitfleet.search import Candidate, CandidateSpace, halving_rounds
 from fitfleet.utils import create_shared_memory, SharedMemory
 from fitfleet.train_data import KFoldsTrainData
@@ -235,60 +234,6 @@ def test_brute_force_after_forward_selection_turns_it_off(informative):
         run.forward_selection()
         run.brute_force_features()
         assert len(run.k_folds(3)) == 7
-
-
-# ---------------------------------------------------------------------- config
-@pytest.fixture
-def iris_csv(tmp_path):
-    data = load_iris(as_frame=True)
-    data.data.assign(species=data.target).to_csv(tmp_path / "iris.csv", index=False)
-    return tmp_path / "iris.csv"
-
-
-def raw_config(**extra) -> dict:
-    return {
-        "data": {"path": "iris.csv", "target": "species", "task": "classification"},
-        "run": {"validation": "k_folds", "n_splits": 3, "random_state": 0, "processes": 2},
-        "models": [{"name": "LogisticRegression", "params": {"max_iter": 500}}, {"name": "KNeighborsClassifier"}],
-        "hyper_parameters": {"C": [0.01, 0.1, 1, 10], "n_neighbors": [1, 5, 9, 15]},
-        "output": {"dir": "runs", "keep": 1, "report": False},
-        **extra,
-    }
-
-
-def test_config_halving_run(tmp_path, iris_csv):
-    exp = Experiment.from_dict(raw_config(search={"strategy": "halving", "factor": 2, "min_rows": 40}),
-                               base=tmp_path)
-    lines = []
-    folder = exp.run(log=lines.append)
-    board = pd.read_csv(folder / "leaderboard.csv")
-    assert 1 <= len(board) < 8
-    assert any(line.startswith("  round 1") for line in lines)
-
-
-def test_config_forward_selection_run(tmp_path, iris_csv):
-    exp = Experiment.from_dict(raw_config(feature_selection={"method": "forward", "max_features": 2},
-                                          hyper_parameters={}), base=tmp_path)
-    folder = exp.run(log=lambda *_: None)
-    board = pd.read_csv(folder / "leaderboard.csv")
-    assert board["n_features"].max() <= 2
-    assert set(board["model"]) == {"LogisticRegression", "KNeighborsClassifier"}
-
-
-@pytest.mark.parametrize("extra, message", [
-    ({"search": {"strategy": "optuna"}}, "strategy"),
-    ({"search": {"strategy": "random"}}, "n_iter"),
-    ({"search": {"strategy": "halving", "factor": 1}}, "factor"),
-    ({"search": {"strategy": "halving", "rounds": 3}}, "unknown keys"),
-    ({"search": {"strategy": "halving"}, "run": {"validation": "leave_one_out"}}, "k_folds or train_test_split"),
-    ({"search": {"strategy": "random", "n_iter": 3}, "feature_selection": {"method": "forward"}}, "grid"),
-])
-def test_config_rejects_bad_search(tmp_path, extra, message):
-    raw = raw_config()
-    for key, value in extra.items():
-        raw[key] = {**raw.get(key, {}), **value}
-    with pytest.raises(ConfigError, match=message):
-        Experiment.from_dict(raw, base=tmp_path)
 
 
 # ---------------------------------------------------------------------- validation and ranking

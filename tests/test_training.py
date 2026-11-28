@@ -117,7 +117,7 @@ def test_fit_predict_aligns_probabilities_when_a_class_is_missing(iris_shared):
                    target=ys, features_index=[0, 1, 2, 3])
     train = np.arange(100)  # iris is sorted: rows 0..99 hold only classes 0 and 1
     test = np.arange(100, 150)
-    pred, proba = _fit_predict(td, train, test, classes=np.array([0, 1, 2]))
+    pred, proba, _ = _fit_predict(td, train, test, classes=np.array([0, 1, 2]))
     assert proba.shape == (50, 3)
     assert np.all(proba[:, 2] == 0)  # the unseen class gets probability 0
     np.testing.assert_allclose(proba.sum(axis=1), 1)
@@ -129,7 +129,7 @@ def test_fit_predict_regression_has_no_probabilities():
     xs, ys = create_shared_memory(X, "reg_x"), create_shared_memory(y, "reg_y")
     try:
         td = TrainData(model=LinearRegression(), results_type=None, features=xs, target=ys, features_index=[0, 1])
-        pred, proba = _fit_predict(td, np.arange(8), np.arange(8, 10))
+        pred, proba, _ = _fit_predict(td, np.arange(8), np.arange(8, 10))
         np.testing.assert_allclose(pred, y[8:])
         assert proba is None
     finally:

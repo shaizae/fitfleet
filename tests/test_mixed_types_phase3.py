@@ -1,5 +1,4 @@
 """Free-text columns, polars input, LightGBM / XGBoost on mixed data, encoding as a search dimension."""
-import json
 import warnings
 
 import numpy as np
@@ -10,7 +9,6 @@ from sklearn.feature_selection import f_classif, mutual_info_classif
 from sklearn.linear_model import LogisticRegression
 
 from fitfleet.classification import Classification
-from fitfleet.cli import main
 from fitfleet.encoding import build_encoder
 from fitfleet.feature_research import FeatureResearch
 from fitfleet.model import load
@@ -149,26 +147,6 @@ def test_encoding_search_needs_a_mixed_table():
         cls.set_hyper_parameters({"categorical_encoding": ["onehot"]})
         with pytest.raises(ValueError, match="purely numeric"):
             cls.k_folds(3)
-
-
-def test_config_searches_encodings_and_reads_text(tmp_path):
-    X, y = reviews()
-    X.assign(label=y).to_csv(tmp_path / "reviews.csv", index=False)
-    raw = {
-        "data": {"path": "reviews.csv", "target": "label", "task": "classification"},
-        "columns": {"text": ["review"]},
-        "run": {"validation": "k_folds", "n_splits": 3, "random_state": 0, "processes": 2},
-        "models": [{"name": "LogisticRegression", "params": {"max_iter": 1000}}],
-        "hyper_parameters": {"categorical_encoding": ["onehot", "ordinal"]},
-        "output": {"dir": "runs", "keep": 1, "report": False},
-    }
-    (tmp_path / "exp.json").write_text(json.dumps(raw), encoding="utf-8")
-    assert main(["run", str(tmp_path / "exp.json")]) == 0
-    board = pd.read_csv(next((tmp_path / "runs").iterdir()) / "leaderboard.csv")
-    assert len(board) == 2 and board.loc[0, "accuracy"] > 0.85
-    raw["hyper_parameters"] = {"categorical_encoding": ["nope"]}
-    (tmp_path / "bad.json").write_text(json.dumps(raw), encoding="utf-8")
-    assert main(["run", str(tmp_path / "bad.json")]) == 2
 
 
 # ---------------------------------------------------------------- polars, LightGBM, XGBoost

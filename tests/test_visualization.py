@@ -18,7 +18,6 @@ from sklearn.svm import LinearSVC
 from sklearn.tree import DecisionTreeClassifier
 
 from fitfleet import Classification, FilteringCriteriaClassification, Regression
-from fitfleet.config import Experiment
 from fitfleet.results.classification import ClassificationResults
 from fitfleet.results.regression import RegressionResults
 from fitfleet.utils import SharedMemory, ValidationType
@@ -418,60 +417,6 @@ def test_experiment_survives_failing_plots_and_pool_stays_usable(monkeypatch):
         second = run.k_folds(3)  # the same pool runs again after the failures
         assert [r.metrics for r in second] == [r.metrics for r in first]
         assert_same(first, before)
-
-
-def _config(tmp_path, report=True):
-    d = load_iris()
-    frame = pd.DataFrame(d.data, columns=["a", "b", "c", "d"])
-    frame["label"] = d.target_names[d.target]
-    frame.to_csv(tmp_path / "data.csv", index=False)
-    return Experiment.from_dict({
-        "data": {"path": "data.csv", "target": "label", "task": "classification"},
-        "run": {"validation": "k_folds", "n_splits": 3, "random_state": 0},
-        "models": [{"name": "DecisionTreeClassifier", "params": {"random_state": 0}},
-                   {"name": "LogisticRegression", "params": {"max_iter": 500}}],
-        "hyper_parameters": {"max_depth": [2, 3]},
-        "output": {"dir": "runs", "keep": 2, "report": report}}, base=tmp_path)
-
-
-def test_cli_run_writes_every_report(tmp_path):
-    lines = []
-    folder = _config(tmp_path).run(log=lines.append)
-    assert (folder / "leaderboard.csv").exists()
-    reports = list(folder.glob("experiment_report_*.pdf"))
-    # overview plots expected for this config: model ranking, config distribution, cv folds,
-    # hp sensitivity, metrics, class distribution, per-class F1 across models, runtime, cost vs score
-    assert len(reports) == 1 and pdf_images(reports[0]) >= 8
-    for i in (1, 2):
-        (place,) = folder.glob(f"{i}_*")
-        assert (place / "model.joblib").exists() and list(place.glob("report_*.pdf"))
-    assert sum(line.startswith("report -> ") for line in lines) == 3
-
-
-def test_cli_run_completes_when_every_plot_and_every_pdf_fails(tmp_path, monkeypatch):
-    """The non-negotiable: a visualization or report exception cannot fail the experiment."""
-    all_failing(monkeypatch)
-
-    def broken_build(self, *a, **k):
-        raise RuntimeError("PDF engine down")
-
-    monkeypatch.setattr(PdfReport, "build", broken_build)
-    lines = []
-    folder = _config(tmp_path).run(log=lines.append)
-    board = pd.read_csv(folder / "leaderboard.csv")
-    assert len(board) == 3  # tree x max_depth [2, 3] + logistic regression
-    for i in (1, 2):
-        (place,) = folder.glob(f"{i}_*")
-        assert (place / "model.joblib").exists()
-    warnings = [line for line in lines if line.startswith("warning:")]
-    assert len(warnings) == 3 and all("PDF engine down" in w for w in warnings)
-    assert SharedMemory._shms == {}
-
-
-def test_cli_run_without_reports_renders_nothing(tmp_path, monkeypatch):
-    monkeypatch.setattr(VisualizationManager, "run", lambda *a: pytest.fail("rendered with report = false"))
-    folder = _config(tmp_path, report=False).run(log=lambda s: None)
-    assert not list(folder.rglob("*.pdf"))
 
 
 # ------------------------------------------------------------------ 11. memory / resource cleanup

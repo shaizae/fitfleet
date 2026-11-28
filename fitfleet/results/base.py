@@ -47,6 +47,8 @@ class BaseResults(ABC):
     Workers also record `fit_time` (seconds to fit and predict every split of this
     configuration, on one worker core) and, for k-fold runs, `fold_sizes` (rows per
     fold, in the order the pooled predictions are stored); both stay None otherwise.
+    A run started with save_to= records `saved_files` (the model and report files the worker
+    wrote for this configuration) and `save_errors` (what failed to save); both None otherwise.
     """
 
     def __init__(self, model: BaseEstimator) -> None:
@@ -64,6 +66,8 @@ class BaseResults(ABC):
         self.candidate_id = None
         self.fit_time: float | None = None
         self.fold_sizes: np.ndarray | None = None
+        self.saved_files: list[Path] | None = None
+        self.save_errors: list[str] | None = None
 
     @property
     def name(self) -> str:

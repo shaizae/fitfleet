@@ -9,7 +9,6 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.tree import DecisionTreeClassifier
 
 from fitfleet import Classification, FeatureResearch, FilteringCriteriaClassification, Regression, ReportFormat
-from fitfleet.config import ConfigError, Experiment
 from fitfleet.results.experiment import ExperimentReport, _add_execution
 from fitfleet.visualization import VisualizationManager
 from fitfleet.visualization.core import VisualizationReport, VisualizationResult, VizStatus
@@ -191,47 +190,3 @@ def test_feature_research_html_matches_its_pdf(tmp_path):
         assert f">{heading}</h2>" in page
     assert _images(page) == 2  # importance chart and correlation heatmap, as in the PDF
     assert [p.suffix for p in research.save_report(tmp_path, ReportFormat.html)] == [".html"]
-
-
-# ------------------------------------------------------------------ fitfleet run
-def _config(tmp_path, **output):
-    d = load_iris()
-    frame = pd.DataFrame(d.data, columns=["a", "b", "c", "d"])
-    frame["label"] = d.target_names[d.target]
-    frame.to_csv(tmp_path / "data.csv", index=False)
-    return Experiment.from_dict({
-        "data": {"path": "data.csv", "target": "label", "task": "classification"},
-        "run": {"validation": "k_folds", "n_splits": 3, "random_state": 0},
-        "models": [{"name": "DecisionTreeClassifier", "params": {"random_state": 0}}],
-        "output": {"dir": "runs", "keep": 1, **output}}, base=tmp_path)
-
-
-def test_config_report_format_dual(tmp_path):
-    lines = []
-    experiment = _config(tmp_path, report_format="dual")
-    folder = experiment.run(log=lines.append)
-    assert len(list(folder.glob("experiment_report_*.pdf"))) == 1
-    assert len(list(folder.glob("experiment_report_*.html"))) == 1
-    (place,) = folder.glob("1_*")
-    assert {p.suffix for p in place.glob("report_*")} == {".pdf", ".html"}
-    assert sum(line.startswith("report -> ") for line in lines) == 4
-    log = experiment.last_execution.log()
-    assert log.find("Experiment PDF + HTML report") is not None
-    assert log.find("Finish PDF + HTML reports") is not None
-
-
-def test_config_report_format_html_only(tmp_path, monkeypatch):
-    monkeypatch.setattr(PdfReport, "build", lambda *a, **k: pytest.fail("a PDF was built"))
-    folder = _config(tmp_path, report_format="html").run(log=lambda s: None)
-    assert list(folder.glob("experiment_report_*.html")) and not list(folder.rglob("*.pdf"))
-
-
-def test_config_report_format_is_validated(tmp_path):
-    with pytest.raises(ConfigError, match="report_format"):
-        _config(tmp_path, report_format="docx")
-
-
-def test_config_without_reports_renders_no_html(tmp_path, monkeypatch):
-    monkeypatch.setattr(VisualizationManager, "run", lambda *a: pytest.fail("rendered with report = false"))
-    folder = _config(tmp_path, report=False, report_format="dual").run(log=lambda s: None)
-    assert not list(folder.rglob("*.html"))

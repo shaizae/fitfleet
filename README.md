@@ -56,8 +56,6 @@ with Classification() as run:
   `run.set_hyper_parameters({"categorical_encoding": ["onehot", "target"]})`.
 - A saved model takes raw rows: text, unseen categories, new dates and missing values are encoded the same way.
 - polars DataFrames are accepted wherever pandas ones are.
-- In a config file, the optional `[columns]` section sets `categorical`, `numeric`, `ordinal`, `datetime`, `text`,
-  `drop`, `drop_ids`, `encoding` and `max_onehot` (see `fitfleet init`).
 
 ## Data from PostgreSQL
 
@@ -95,41 +93,22 @@ with Classification() as run:
 - `run.groups` returns the group of every row (the labels you passed) as a NumPy array, or `None` without groups.
 - Halving rounds and `feature_selection`'s 10% hold-out pick whole groups too.
 
-## Command line
-
-```
-fitfleet init experiment.toml          # example config with every option explained
-fitfleet run experiment.toml --check   # validate the config and the data, no training
-fitfleet run experiment.toml           # train every configuration
-fitfleet predict runs/<date_time>/1_<Model>/model.joblib new.csv -o predictions.csv --proba
-fitfleet log runs/<date_time>          # what passed, failed or was skipped, where and why
-```
-
-`python -m fitfleet ...` works too. A config names the data file, target column and task, the models (any
-scikit-learn class name, or an import path like `xgboost.XGBClassifier`), a hyper-parameter grid, preprocessing,
-optional feature selection and the validation. Each run writes a new `runs/<date_time>/` folder with
-`leaderboard.csv` (every configuration, best first; ties go to fewer features), a copy of the config, and the
-top `keep` models, each in its own folder with `model.joblib` and a report. The reports are PDFs by default;
-`[output] report_format = "html"` writes them as HTML files instead, and `"dual"` writes both.
-
 ## Execution tracking
 
 Every stage of a run is recorded: what ran, where, when it started and finished, whether it PASSED,
 FAILED, was SKIPPED or CANCELLED and, for a failure, a plain-language reason, the exception type, the
 location (`file.py:line in function`, inside the worker process for training tasks) and the full traceback.
-`fitfleet run` prints one line per stage and an execution summary at the end (`-v` adds tracebacks), and
-the run folder gets `execution_<id>.log` (developer log), `.jsonl` (live JSON events), `.json` and
-`_summary.txt`; the experiment report gets an Execution Summary section.
+An `ExecutionTracker(output_dir=...)` writes `execution_<id>.log` (developer log), `.jsonl` (live JSON
+events), `.json` and `_summary.txt` into that folder; the experiment report gets an Execution Summary section.
 
-```
-fitfleet log runs/<date_time>                       # summary + stage tree
-fitfleet log runs/<date_time> --status fail         # failed stages with reason and location
-fitfleet log runs/<date_time> --expand "Train and validate" --depth 2
-fitfleet log runs/<date_time> --details "Load data" # everything about one stage, with its traceback
+```python
+log = ExecutionLog.load("logs")                    # a tracker's output folder, or an execution_<id>.json / .jsonl file
+print(log)                                         # summary + stage tree
+log.filter(status="fail")                          # also stage_name, module, level, since, until, error_type
+log.find("Load data")                              # one stage, by id or name
 ```
 
-Filters: `--status`, `--stage`, `--module`, `--level`, `--since` / `--until`, `--error-type`,
-`--execution-id`; `--json` for scripts. In Python, a run has four log properties, each
+A run has four log properties, each
 with the summary and the stage tree: `run.execution_log` (text), `run.save_pdf_log`, `run.save_html_log`
 and `run.save_json_log` (written into `log_dir`, set in the constructor:
 `Classification(log_dir="reports")`). `save_report()` adds the log to the
@@ -162,10 +141,6 @@ run.search_log                                    # what each round trained
   steps).
 - Rounds are compared by `select_by` (default accuracy / r2): `run.search("halving", select_by=...)`.
 
-In a config file: `[search] strategy = "halving"` (with `n_iter`, `factor`, `min_rows`), and
-`[feature_selection] method = "forward"` or `"backward"` (with `max_features`, `min_features`, `tol`).
-`select_by` from `[run]` is used for both.
-
 ## Experiment report
 
 After a run, summarize every configuration it trained (classification or regression):
@@ -184,8 +159,6 @@ report.save_report("out", ReportFormat.dual)  # both files, from one rendering o
 report.roc_curves()                       # classification: {model: (fpr, tpr, auc)}, best config per model
 report.plot_roc_curves()
 ```
-
-`fitfleet run` writes `summary.csv` and the experiment report into the run folder too.
 
 ### Plots and the PDF / HTML reports
 
@@ -217,10 +190,25 @@ printed it starts a new page wherever the PDF does. `ReportFormat.dual` draws th
 both files; the strings `"pdf"`, `"html"` and `"dual"` work too. `result.save_results(folder, ReportFormat.dual)`
 saves the model with both reports. `save_report` returns the paths it wrote, PDF first.
 
+**Save while training.** Pass `save_to=` to `train_test_split`, `k_folds`, `leave_one_out` or
+`leave_one_group_out` and each worker saves its configuration's fitted model and report the moment that
+configuration finishes, so you can open the first results while the rest are still training:
+
+```python
+results = run.k_folds(5, save_to="out")                       # model + PDF report per configuration
+results = run.train_test_split(0.8, save_to="out", report_format="html", save_reports=False)
+run.save_folder            # out/Classification_k_folds_<date>_<run id>/0001_SVC/, 0002_.../
+results[0].saved_files     # the files written for this configuration (save_errors: what failed)
+```
+
+The saved model is the one `refit()` would give (k-fold: fitted on all rows), loadable with
+`fitfleet.load`. Saving costs time: one extra fit per configuration for k-fold runs, plus the plots of
+every report (`save_reports=False` skips them). With halving search only the last round is saved. A failed
+save is logged and never stops the run.
+
 **Plotting can never stop an experiment.** Each plot is drawn in its own error boundary
-(SUCCESS / SKIPPED / FAILED, logged on the `fitfleet.visualization` logger). `fitfleet run` saves the
-models first and writes the reports on a background thread. A failing plot, PDF or HTML report is logged as
-a warning, and the run still finishes with its leaderboard and models.
+(SUCCESS / SKIPPED / FAILED, logged on the `fitfleet.visualization` logger). A failing plot, PDF or HTML report is logged as
+a warning and never stops the run.
 
 ```python
 viz = report.visualize()                  # every plot, without a PDF; never raises
@@ -314,9 +302,6 @@ Classification.play_sound(Sound.chime)              # play one any time (a stati
 The sounds are generated in code (soft bell-like tones), so there are no audio files or extra
 dependencies. They play with `winsound` on Windows, `afplay` on macOS and `paplay` / `aplay` on Linux;
 if none of these is available, the terminal bell rings instead. Playing a sound never raises an error.
-
-In a config file: `[output] sound = "success"`. The older `ping = true` still works (same as
-`sound = "ping"`).
 
 ## Use a trained model
 
