@@ -34,8 +34,7 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   `save_report(folder, report_format)` on the experiment report, on every result and on `FeatureResearch`,
   with the new `ReportFormat` enum: `ReportFormat.pdf` (default), `.html` or `.dual` (both files, from one
   rendering of the plots). `save_results(folder, report_format)` passes it on, and `run.save_html_log`
-  writes the execution log as HTML. In a config file, `[output] report_format = "pdf" | "html" | "dual"`
-  (default `"pdf"`).
+  writes the execution log as HTML.
 - `postgres_set()`: read the features and the target with two SQL queries from PostgreSQL
   (`pip install "fitfleet[postgres]"`). A `docker-compose.yml` starts a throwaway database for the live test.
 - Additional metrics in every report and in `print(result)`, computed from the out-of-sample predictions
@@ -58,6 +57,10 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 - `fitfleet.utils` is now a package split by topic. `from fitfleet.utils import ...` works as before.
 
 ### Removed
+- The `fitfleet` command line (`fitfleet init / run / predict / log`, `python -m fitfleet`): fitfleet is a
+  Python library. Use `Classification` / `Regression`, `fitfleet.load()` and `ExecutionLog.load()`.
+- TOML / JSON experiment configs (`fitfleet.config`: `Experiment`, `EXAMPLE_CONFIG`, `ConfigError`): set up
+  runs in Python with `Classification` / `Regression` instead.
 - `save_pdf_report()` on the experiment report, on every result and on `FeatureResearch`. Use
   `save_report(folder)`: it writes the same PDF (`ReportFormat.pdf` is the default) and returns a list of
   paths, so `x.save_pdf_report(folder)` becomes `x.save_report(folder)[0]`. The `FeatureResearch` stage is

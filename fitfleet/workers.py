@@ -8,7 +8,7 @@ from sklearn.model_selection import KFold
 from threadpoolctl import threadpool_limits
 
 from fitfleet.utils import force_gc, ValidationType, features_unpackage
-from fitfleet.train_data import TrainData, KFoldsTrainData, build_estimator
+from fitfleet.train_data import TrainData, KFoldsTrainData, build_estimator, full_estimator
 
 warnings.filterwarnings(
     "ignore",
@@ -41,15 +41,29 @@ def _strip_fitted_model(result, original_model, features_index, candidate_id=Non
     return result
 
 
-def _fit_predict(train_data: TrainData, train_index, test_index, classes=None):
-    """Fit a fresh copy of the model on the training rows, predict the test rows.
+def _full_estimator(train_data: TrainData):
+    """The estimator refit() would fit for this configuration (takes raw rows with every column)."""
+    model = _single_threaded(clone(train_data.model, safe=False))
+    return full_estimator(model, train_data.preprocessing, train_data.features_index, train_data.save.n_columns,
+                          train_data.schema if train_data.mixed else None, train_data.encoding,
+                          train_data.encoder_options)
+
+
+def _fit_predict(train_data: TrainData, train_index, test_index, classes=None, full: bool = False):
+    """Fit a fresh copy of the model on the training rows, predict the test rows; returns
+    (pred, proba, fitted estimator).
 
     Without preprocessing the columns are cut straight out of shared memory (one copy).
     With preprocessing the raw rows go through a Pipeline that fits the scalers on the
     training rows only, then selects columns of the transformed matrix.
+    `full`: fit the estimator refit() builds instead (raw rows, every column), so it can be saved.
     """
-    model = _single_threaded(clone(train_data.model, safe=False))
-    if train_data.mixed:
+    model = None if full else _single_threaded(clone(train_data.model, safe=False))
+    if full:
+        estimator = _full_estimator(train_data)
+        x_train = features_unpackage(train_data.features, train_index)
+        x_test = features_unpackage(train_data.features, test_index)
+    elif train_data.mixed:
         # selection comes first for mixed tables: cut the columns straight out of shared memory
         estimator = build_estimator(model, train_data.preprocessing, train_data.features_index,
                                     train_data.schema, train_data.encoding, preselected=True,
@@ -78,7 +92,57 @@ def _fit_predict(train_data: TrainData, train_index, test_index, classes=None):
         # A fold's training rows may miss a class: align columns to all classes.
         proba = np.zeros((len(test_index), len(classes)))
         proba[:, np.searchsorted(classes, estimator.classes_)] = fold_proba
-    return pred, proba
+    return pred, proba, estimator
+
+
+def _restore_n_jobs(estimator, original_model):
+    """Give the saved model back the n_jobs the user set (workers train single-threaded)."""
+    final = estimator.steps[-1][1] if hasattr(estimator, "steps") else estimator
+    if not hasattr(original_model, "get_params") or type(final) is not type(original_model):
+        return
+    n_jobs = original_model.get_params(deep=False).get("n_jobs")
+    if n_jobs is not None and "n_jobs" in final.get_params(deep=False):
+        final.set_params(n_jobs=n_jobs)
+
+
+def _save_finished(result, train_data: TrainData, estimator) -> None:
+    """Write this configuration's model and / or report now, instead of after the whole run.
+    Never raises: a failed save is logged and recorded, the run goes on."""
+    save = train_data.save
+    _restore_n_jobs(estimator, train_data.model)
+    unfitted, result.model = result.model, estimator
+    try:
+        _write_saved(result, train_data, save)
+    finally:
+        result.model = unfitted  # ship back metrics only; the fitted model is on disk
+
+
+def _write_saved(result, train_data: TrainData, save) -> None:
+    """Into save.folder/<save_name>/: the model file and / or the report; records saved_files / save_errors."""
+    from pathlib import Path
+
+    from fitfleet.visualization.core import safe_call
+    result.feature_columns = save.feature_columns
+    result.class_names = save.class_names
+    result.schema = train_data.schema if train_data.mixed else None
+    folder = Path(save.folder) / train_data.save_name
+    files, errors = [], []
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        result.saved_files, result.save_errors = [], [f"{folder}: {type(e).__name__}: {e}"]
+        return
+    if save.model:
+        path, error = safe_call(result.save_model, folder, what=f"saving the model {train_data.save_name}")
+        files += [] if path is None else [Path(path)]
+        errors += [] if error is None else [f"model: {type(error).__name__}: {error}"]
+    if save.report:
+        paths, error = safe_call(result.save_report, str(folder), save.report_format,
+                                 what=f"{save.report_format.label} report of {train_data.save_name}")
+        files += [Path(p) for p in paths or []]
+        errors += [] if error is None else [f"report: {type(error).__name__}: {error}"]
+    result.last_visualizations = None  # statuses of the plots in the saved report: not needed in the parent
+    result.saved_files, result.save_errors = files, errors
 
 
 def _is_classification(train_data: TrainData) -> bool:
@@ -88,14 +152,19 @@ def _is_classification(train_data: TrainData) -> bool:
 @force_gc
 def train_test_split_mc(train_data: TrainData):
     classes = np.unique(train_data.target.array) if _is_classification(train_data) else None
+    save = train_data.save is not None
     start = time.perf_counter()
-    pred, proba = _fit_predict(train_data, train_data.train_index, train_data.test_index, classes)
+    # when saving, fit the estimator refit() would build: same rows, so it is the model to save
+    pred, proba, estimator = _fit_predict(train_data, train_data.train_index, train_data.test_index, classes,
+                                          full=save)
     fit_time = time.perf_counter() - start
 
     result = train_data.results_type(clone(train_data.model, safe=False))
     result.evaluate(train_data.target.array[train_data.test_index], pred, proba)
     result.validation = ValidationType.train_test_split
     result.fit_time = fit_time
+    if save:
+        _save_finished(result, train_data, estimator)
     return _strip_fitted_model(result, result.model, train_data.features_index, train_data.candidate_id, train_data)
 
 
@@ -132,7 +201,7 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     start = time.perf_counter()
     for train_index, test_index in _fold_splits(train_data):
         train_sizes.append(len(train_index))
-        pred, proba = _fit_predict(train_data, train_index, test_index, classes)
+        pred, proba, _ = _fit_predict(train_data, train_index, test_index, classes)
         preds.append(pred)
         truths.append(y[test_index])
         if proba is not None:
@@ -155,6 +224,11 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
         result.validation = ValidationType.leave_one_out
     else:
         result.validation = ValidationType.k_folds
+    if train_data.save is not None:
+        # like refit(): the saved model is fitted on every row (not counted in fit_time)
+        estimator = _full_estimator(train_data)
+        estimator.fit(features_unpackage(train_data.features, np.arange(len(y))), y)  # a copy, not a view
+        _save_finished(result, train_data, estimator)
     return _strip_fitted_model(result, result.model, train_data.features_index, train_data.candidate_id, train_data)
 
 

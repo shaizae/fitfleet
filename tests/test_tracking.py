@@ -15,8 +15,6 @@ from sklearn.linear_model import LogisticRegression
 
 from fitfleet.base import BaseML
 from fitfleet.classification import Classification
-from fitfleet.cli import main
-from fitfleet.config import Experiment
 from fitfleet.utils import FilteringCriteriaClassification
 from fitfleet.tracking import (ConsoleOutput, ExecutionLog, ExecutionTracker, MemoryOutput, Output, Status,
                               annotate, current_tracker, explain, redact_text, stage, tracked)
@@ -526,73 +524,6 @@ def test_validation_error_of_a_run_is_recorded(iris):
     assert run._execution.root.error_type == "ValueError"
 
 
-# ---------------------------------------------------------------- experiment pipeline
-@pytest.fixture
-def iris_csv(tmp_path):
-    data = load_iris(as_frame=True)
-    df = data.data.assign(species=data.target.map(dict(enumerate(data.target_names))))
-    df.to_csv(tmp_path / "iris.csv", index=False)
-    return tmp_path / "iris.csv"
-
-
-def experiment(tmp_path, **overrides):
-    raw = {"data": {"path": "iris.csv", "target": "species", "task": "classification"},
-           "run": {"validation": "k_folds", "n_splits": 3, "random_state": 0, "processes": 2},
-           "models": [{"name": "LogisticRegression", "params": {"max_iter": 300}}],
-           "output": {"dir": "runs", "keep": 1, "report": False}}
-    raw.update(overrides)
-    return Experiment.from_dict(raw, base=tmp_path)
-
-
-def test_experiment_run_is_tracked_end_to_end(tmp_path, iris_csv):
-    lines = []
-    folder = experiment(tmp_path).run(log=lines.append)
-    log = ExecutionLog.load(folder)
-    assert log.outcome == "PASSED"
-    top = [r.stage_name for r in log.children(log.root)]
-    assert top == ["Prepare output folder", "Load data", "Configure run", "Train and validate",
-                   "Rank results and write CSV", "Refit best models", "Experiment PDF report", "Save models",
-                   "Finish PDF reports"]
-    assert log.find("Experiment PDF report").status is Status.SKIPPED
-    assert "turned off" in log.find("Experiment PDF report").reason
-    assert log.find("Load data").metadata == {"file": "iris.csv", "rows": 150, "features": 4}
-    assert any("EXECUTION SUMMARY" in line for line in lines)
-
-
-def test_experiment_failure_is_explained_and_later_stages_skipped(tmp_path, iris_csv):
-    exp = experiment(tmp_path, models=[{"name": "test_tracking.BrokenClassifier"}])
-    with pytest.raises(ValueError):
-        exp.run(log=lambda *_: None)
-    (folder,) = (tmp_path / "runs").iterdir()
-    log = ExecutionLog.load(folder)
-    assert log.outcome == "FAILED"
-    (cause,) = log.root_causes()
-    assert cause.stage_name.startswith("Task: BrokenClassifier")
-    assert log.path(cause).startswith("Train and validate > k_folds > Search (grid search) > Train batch")
-    skipped = {r.stage_name: r.reason for r in log.filter(status="SKIPPED")}
-    assert skipped["Save models"] == f"Not run because '{cause.stage_name}' failed."
-    assert set(skipped) == {"Rank results and write CSV", "Refit best models", "Experiment PDF report",
-                            "Save models", "Finish PDF reports"}
-
-
-def test_experiment_pdf_has_execution_summary(tmp_path, iris_csv):
-    exp = experiment(tmp_path, output={"dir": "runs", "keep": 1, "report": True})
-    folder = exp.run(log=lambda *_: None)
-    log = ExecutionLog.load(folder)
-    assert log.find("Experiment PDF report").status is Status.PASSED
-    assert log.find("PDF report: #1 LogisticRegression").status is Status.PASSED
-    assert list(folder.glob("experiment_report_*.pdf"))
-
-    from fitfleet.visualization.pdf import PdfReport
-    pdf = PdfReport("t")
-    log._add_to_pdf(pdf)
-    kinds = [kind for kind, _ in pdf._blocks["Execution Summary"]]
-    assert kinds[:2] == ["paragraph", "kv"] and "pre" in kinds  # the stage tree
-    tree = [payload for kind, payload in pdf._blocks["Execution Summary"] if kind == "pre"][0]
-    assert "|-- Load data" in tree and "Train and validate" in tree
-    assert pdf.build(tmp_path / "x.pdf").stat().st_size > 1000
-
-
 # ---------------------------------------------------------------- the whole report: print and PDF
 def failed_execution():
     with pytest.raises(ValueError):
@@ -635,56 +566,6 @@ def test_add_to_pdf_lists_failures_skips_and_tree(tmp_path):
     assert headings[:3] == ["Failed stages", "Skipped stages", "Stage tree"]
     assert any(h.startswith("Traceback: Train") for h in headings)
     assert pdf.build(tmp_path / "x.pdf").stat().st_size > 1000
-
-
-def test_failed_plot_becomes_a_failed_sub_stage_without_failing_the_run(tmp_path, iris_csv, monkeypatch):
-    from fitfleet.visualization import core
-    from fitfleet.visualization.core import Visualization
-
-    def broken(ctx, item):
-        raise RuntimeError("cannot draw")
-
-    extra = [Visualization("broken_plot", "Broken plot", core.SECTIONS[0], "always fails", broken)]
-    monkeypatch.setattr(core, "_REGISTRY", core.registry() + extra)
-    exp = experiment(tmp_path, output={"dir": "runs", "keep": 1, "report": True})
-    folder = exp.run(log=lambda *_: None)
-    log = ExecutionLog.load(folder)
-    plot = log.find("Plot: Broken plot")
-    assert plot.status is Status.FAILED and "cannot draw" in plot.reason
-    assert log.parent(plot).stage_name == "Experiment PDF report"
-    assert log.parent(plot).status is Status.PASSED
-    assert log.outcome.startswith("PASSED WITH 1 CONTAINED FAILURE")
-
-
-def test_cli_log_command(tmp_path, iris_csv, capsys):
-    folder = experiment(tmp_path).run(log=lambda *_: None)
-    capsys.readouterr()
-    assert main(["log", str(folder)]) == 0
-    out = capsys.readouterr().out
-    assert "EXECUTION SUMMARY" in out and "Train and validate" in out
-    assert main(["log", str(folder), "--status", "skip"]) == 0
-    out = capsys.readouterr().out
-    assert "Experiment PDF report" in out and "turned off" in out and out.strip().endswith("stages")
-    assert main(["log", str(folder), "--level", "2:", "--json"]) == 0
-    records = json.loads(capsys.readouterr().out)
-    assert records and all(r["level"] >= 2 for r in records)
-    assert main(["log", str(folder), "--expand", "Train and validate", "--depth", "1"]) == 0
-    expanded = capsys.readouterr().out.splitlines()
-    assert expanded[0].startswith("Train and validate") and "k_folds  (+" in expanded[1] and len(expanded) == 2
-    assert main(["log", str(folder), "--details", "Load data"]) == 0
-    assert "iris.csv" in capsys.readouterr().out
-    assert main(["log", str(folder), "--details", "no such stage"]) == 2
-    assert main(["log", str(tmp_path / "nowhere")]) == 2
-
-
-def test_cli_log_exit_code_for_a_failed_run(tmp_path, iris_csv, capsys):
-    exp = experiment(tmp_path, data={"path": "missing.csv", "target": "species", "task": "classification"})
-    with pytest.raises(Exception):
-        exp.run(log=lambda *_: None)
-    (folder,) = (tmp_path / "runs").iterdir()
-    assert main(["log", str(folder)]) == 1
-    out = capsys.readouterr().out
-    assert "FAILED STAGES:\n1. Load data" in out and "data file not found" in out
 
 
 # ---------------------------------------------------------------- reliability and performance

@@ -41,7 +41,7 @@ def _feature_names(ctx, view, n: int) -> tuple[list[str], bool]:
 def _fitted_views(ctx):
     views = [v for v in ctx.best_per_model if v.fitted]
     need(views, "no refitted model (results of a run hold unfitted models; refit() / filter_by() / "
-                "the CLI's saved models are fitted)")
+                "saved models are fitted)")
     return views
 
 

@@ -17,13 +17,13 @@ This document covers the visualization subsystem in `fitfleet/visualization/`, i
 | Result aggregation | `results/base.py`, `results/classification.py`, `results/regression.py`, `results/experiment.py` | One `*Results` per configuration. `ExperimentReport` ranks them, builds the `leaderboard` and the per-model `summary`, and keeps each model's best result. |
 | Visualization | `ClassificationResults.plot_confusion_matrix / plot_roc_curve`, `RegressionResults.plot_prediction / plot_residuals`, `ExperimentReport.plot_roc_curves` | Global `pyplot` state, with no explicit backend. |
 | PDF | `save_pdf_report` on each of the three classes above | reportlab. Each one drew 1–2 fixed charts through temp PNG files. |
-| CLI pipeline | `config.Experiment._train` | Trained, then wrote the experiment PDF, **then** refitted and saved the best models, then wrote the per-model PDFs. |
+| Config pipeline | `config.Experiment._train` | Trained, then wrote the experiment PDF, **then** refitted and saved the best models, then wrote the per-model PDFs. |
 
 Limitations found:
 
 * **A plotting error stopped the experiment.** In `_train`, the experiment PDF was written *before*
   `refit` and `model.joblib` were saved. Any exception (a Tk backend failure, a degenerate class, a model
-  without `predict_proba` in an unexpected shape) aborted `fitfleet run` and lost every trained model.
+  without `predict_proba` in an unexpected shape) aborted `Experiment.run()` and lost every trained model.
   `BaseResults.save_results` also wrote the PDF before the model.
 * There was no error isolation between plots. The first failing chart cancelled the rest of the PDF.
 * The plots used `pyplot` global state. A GUI backend can fail on headless or Windows machines
@@ -199,10 +199,8 @@ Any future PCA view must be labeled as a projection, not the original feature sp
 4. **PDF.** If building with images fails, the PDF is rebuilt text-only and the failure is listed in the
    appendix. The file is written to a temporary name and then `os.replace`d, so a half-written PDF never
    appears.
-5. **Pipeline.** `config.Experiment._train` now refits and **saves the models first**. The experiment PDF
-   and the per-model PDFs are then rendered on the `ReportWorker` thread while the main thread keeps working.
-   Each job runs through `safe_call`. A failure is logged (`warning: ...`) and the run still returns its
-   folder. `BaseResults.save_results` saves the model before the PDF and only logs a PDF failure.
+5. **Saving.** `BaseResults.save_results` saves the model before the PDF and only logs a PDF failure.
+   (The config pipeline that rendered reports on the `ReportWorker` thread was removed in 0.3.)
 6. **Workers.** Nothing in the visualization package is imported or run in the pool workers. The only
    worker changes record two measurements: `fit_time` from `time.perf_counter`, and `fold_sizes` (an int
    array). Neither can raise.
@@ -211,8 +209,8 @@ Any future PCA view must be labeled as a projection, not the original feature sp
 
 matplotlib is not thread-safe across *shared* figures. Each report job runs on **one** background thread,
 jobs run one after another, and each figure is a private `Figure` with no `pyplot`. The context is built on
-the main thread *before* the job is submitted, so the report does not depend on timing. The CLI waits for the
-worker before returning (bounded by `ReportWorker.wait(timeout)`), so a process exit cannot cut a PDF short.
+the main thread *before* the job is submitted, so the report does not depend on timing. `ReportWorker.wait(timeout)`
+waits for the queued reports, so a process exit cannot cut a PDF short.
 
 ### Data handling
 
@@ -276,8 +274,7 @@ layout on wide screens, and when printed a section starts a new page wherever th
 * missing SciPy and a missing plotting stack
 * PDFs where all, some or no plots succeed, and the text-only fallback
 * results left unchanged (no copies, no mutation)
-* a real process-pool run with every plot failing, and `fitfleet run` with every plot **and** every PDF build
-  failing: the leaderboard and models are still saved, and shared memory is released
+* a real process-pool run with every plot failing: the results are still returned, and shared memory is released
 * figure release, with no pyplot figures and no temp files
 * exact image counts in the PDF
 * the background worker: failures, ordering and timeout

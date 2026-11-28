@@ -1,5 +1,4 @@
 """Tables with categorical / boolean columns and missing values (fitfleet.schema, fitfleet.encoding)."""
-import json
 
 import numpy as np
 import pandas as pd
@@ -14,7 +13,6 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVC
 
 from fitfleet.classification import Classification
-from fitfleet.cli import main
 from fitfleet.encoding import build_encoder, is_tree_model
 from fitfleet.model import load
 from fitfleet.regression import Regression
@@ -210,43 +208,3 @@ def test_saved_model_predicts_raw_rows_with_text_unseen_and_missing(tmp_path):
     if "encode" in model.estimator.named_steps:
         names = model.estimator.named_steps["encode"].get_feature_names_out(["city", "plan", "income", "card"])
         assert "city=Paris" in names or "city" in names
-
-
-# ---------------------------------------------------------------- config / CLI
-def test_cli_runs_and_predicts_a_mixed_csv(tmp_path):
-    X, y = mixed()
-    X.assign(customer_id=range(len(X)), label=y).to_csv(tmp_path / "data.csv", index=False)
-    raw = {
-        "data": {"path": "data.csv", "target": "label", "task": "classification"},
-        "columns": {"drop": ["customer_id"]},
-        "run": {"validation": "k_folds", "n_splits": 3, "random_state": 0, "processes": 2},
-        "preprocessing": ["standard_scaler"],
-        "models": [{"name": "LogisticRegression", "params": {"max_iter": 500}},
-                   {"name": "RandomForestClassifier", "params": {"n_estimators": 30, "random_state": 0}}],
-        "output": {"dir": "runs", "keep": 1, "report": False},
-    }
-    (tmp_path / "exp.json").write_text(json.dumps(raw), encoding="utf-8")
-    assert main(["run", str(tmp_path / "exp.json")]) == 0
-    run = next((tmp_path / "runs").iterdir())
-    board = pd.read_csv(run / "leaderboard.csv")
-    assert "customer_id" not in board.loc[0, "features"]
-    model_file = next(run.rglob("model.joblib"))
-    X.head(5).to_csv(tmp_path / "new.csv", index=False)
-    assert main(["predict", str(model_file), str(tmp_path / "new.csv"), "-o", str(tmp_path / "pred.csv")]) == 0
-    assert len(pd.read_csv(tmp_path / "pred.csv")) == 5
-
-
-def test_columns_section_is_validated(tmp_path):
-    from fitfleet.config import ConfigError, Experiment
-    base = {"data": {"path": "d.csv", "target": "y", "task": "classification"},
-            "models": [{"name": "LogisticRegression"}]}
-    with pytest.raises(ConfigError, match=r"\[columns\] unknown"):
-        Experiment.from_dict({**base, "columns": {"cat": ["a"]}})
-    with pytest.raises(ConfigError, match="encoding"):
-        Experiment.from_dict({**base, "columns": {"encoding": "nope"}})
-    with pytest.raises(ConfigError, match="two kinds"):
-        Experiment.from_dict({**base, "columns": {"categorical": ["a"], "numeric": ["a"]}})
-    with pytest.raises(ConfigError, match="ordinal"):
-        Experiment.from_dict({**base, "columns": {"ordinal": {"size": "S"}}})
-    with pytest.raises(ConfigError, match="max_onehot"):
-        Experiment.from_dict({**base, "columns": {"max_onehot": 0}})
