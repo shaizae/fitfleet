@@ -59,6 +59,18 @@ def test_k_folds_saves_models_fitted_on_all_rows(regression_data, tmp_path):
     np.testing.assert_allclose(saved.predict(X), refitted.predict(X))
 
 
+def test_time_series_split_saves_models_fitted_on_all_rows(regression_data, tmp_path):
+    X, y = regression_data
+    with Regression() as run:
+        run.set(X, y, [LinearRegression()])
+        results = run.time_series_split(3, holdout=10, save=SaveSettings(tmp_path, None))
+        assert run.save_folder.name.startswith("Regression_time_series_split_")
+        saved = fitfleet.load(results[0].saved_files[0])
+        refitted = run.refit(results)[0].to_model()
+    assert [p.suffix for p in results[0].saved_files] == [".joblib"]
+    np.testing.assert_allclose(saved.predict(X), refitted.predict(X))
+
+
 def test_models_only_and_no_saving_by_default(classifier, tmp_path):
     results = classifier.k_folds(3)
     assert classifier.save_folder is None

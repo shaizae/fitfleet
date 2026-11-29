@@ -4,7 +4,7 @@ All notable changes to fitfleet. Versions follow [semantic versioning](https://s
 version is 0.x, a minor release may contain breaking changes, and they are listed under **Removed** or
 **Changed**.
 
-## 0.3.0 - unreleased
+## 0.4.0 - unreleased
 
 ### Added
 - `time_series_split(n_splits, gap=, test_size=, max_train_size=)`: walk-forward validation with
@@ -26,7 +26,8 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   `metric_trend()` gives each metric's slope from the oldest split to the newest (drift). Reports show both.
 - `feature_selection(..., oldest=)`: hold out the oldest 10% of rows (groups) instead of a random 10%;
   the default with `set(time=)`.
-- Save while training: `train_test_split`, `k_folds`, `leave_one_out` and `leave_one_group_out` take
+- Save while training: `train_test_split`, `k_folds`, `leave_one_out`, `leave_one_group_out` and
+  `time_series_split` take
   `save=SaveSettings(folder, report_format, model=True)`; each worker writes its configuration's fitted
   model and report as soon as it is trained. `report_format` is required: a `ReportFormat` (or "pdf" /
   "html" / "dual"), or `None` for no report. `run.save_folder` is the run's folder, and every result lists
@@ -35,6 +36,16 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   side of each split - `k_folds` uses `StratifiedGroupKFold` (classification, falling back to `GroupKFold`)
   or `GroupKFold` (regression); `train_test_split`, halving rounds and `feature_selection` pick whole groups;
   new `leave_one_group_out()`, and `run.groups` returns the group of every row. Without groups nothing changes.
+
+### Removed
+- The `fitfleet` command line (`fitfleet init / run / predict / log`, `python -m fitfleet`): fitfleet is a
+  Python library. Use `Classification` / `Regression`, `fitfleet.load()` and `ExecutionLog.load()`.
+- TOML / JSON experiment configs (`fitfleet.config`: `Experiment`, `EXAMPLE_CONFIG`, `ConfigError`): set up
+  runs in Python with `Classification` / `Regression` instead.
+
+## 0.3.0 - 2026-11-26
+
+### Added
 - HTML reports with the same content as the PDFs, as one self-contained file (plots embedded):
   `save_report(folder, report_format)` on the experiment report, on every result and on `FeatureResearch`,
   with the new `ReportFormat` enum: `ReportFormat.pdf` (default), `.html` or `.dual` (both files, from one
@@ -62,10 +73,6 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 - `fitfleet.utils` is now a package split by topic. `from fitfleet.utils import ...` works as before.
 
 ### Removed
-- The `fitfleet` command line (`fitfleet init / run / predict / log`, `python -m fitfleet`): fitfleet is a
-  Python library. Use `Classification` / `Regression`, `fitfleet.load()` and `ExecutionLog.load()`.
-- TOML / JSON experiment configs (`fitfleet.config`: `Experiment`, `EXAMPLE_CONFIG`, `ConfigError`): set up
-  runs in Python with `Classification` / `Regression` instead.
 - `save_pdf_report()` on the experiment report, on every result and on `FeatureResearch`. Use
   `save_report(folder)`: it writes the same PDF (`ReportFormat.pdf` is the default) and returns a list of
   paths, so `x.save_pdf_report(folder)` becomes `x.save_report(folder)[0]`. The `FeatureResearch` stage is

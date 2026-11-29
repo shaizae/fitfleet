@@ -11,4 +11,4 @@ from fitfleet.utils import (FilteringCriteriaClassification, FilteringCriteriaRe
 __version__ = "0.4.0"
 
 __all__ = ["Classification", "Regression", "FeatureResearch", "FilteringCriteriaClassification", "FilteringCriteriaRegression",
-           "ValidationType", "ReportFormat", "SaveSettings", "Sound", "SavedModel", "load", "ExecutionTracker", "ExecutionLog", "__version__"]
+           "ValidationType", "ReportFormat", "SaveSettings", "Sound", "SavedModel", "load", "ExecutionTracker", "ExecutionLog"]

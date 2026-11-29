@@ -752,7 +752,8 @@ class BaseML(ABC):
     @_tracked_run("time_series_split", "train and score every configuration on time-ordered splits")
     @cleanup_shared_memory
     def time_series_split(self, n_splits: int = 5, *, gap: int = 0, test_size: int | None = None,
-                          max_train_size: int | None = None, holdout: int | float = 0):
+                          max_train_size: int | None = None, holdout: int | float = 0,
+                          save: SaveSettings | None = None):
         """Walk-forward validation (scikit-learn's TimeSeriesSplit): the rows must be in time order
         (set(..., time=) sorts them). Split k trains on everything before its test block and tests
         on the next block, so a model never sees the future. The first block is only trained on.
@@ -768,7 +769,10 @@ class BaseML(ABC):
 
         For classification every split's training rows must hold at least two classes; a class a
         split tests but never trained on gives a warning. Result.fold_metrics() scores each split,
-        oldest first, and also gives its training rows."""
+        oldest first, and also gives its training rows.
+
+        save: a SaveSettings, as in k_folds; each configuration's saved model is fitted on every
+        row, hold-out included, as refit() does (score_holdout() fits on the rows before it)."""
         if n_splits <= 1:
             raise ValueError("n_splits must be greater than 1")
         if gap < 0:
@@ -796,6 +800,8 @@ class BaseML(ABC):
             raise ValueError(f"halving min_rows={min_rows} is too few for {n_splits} time series splits with "
                              f"gap={gap}: use min_rows >= {min_steps}")
         self._start_run()
+        save = self._save_settings(save, "time_series_split")
+        save_number = count(1)
         self._holdout = None
         if n_holdout:
             self._holdout = (np.flatnonzero(steps < first_holdout - gap), np.flatnonzero(steps >= first_holdout))
@@ -823,6 +829,9 @@ class BaseML(ABC):
                                                          validation=ValidationType.time_series_split,
                                                          time_splits=round_splits)
                      for i, c in enumerate(candidates)]
+            if rows is None:  # halving rounds on part of the rows are not saved, only the last one
+                for td in tasks:
+                    self._set_save(td, save, save_number)
             return self._evaluate_batch(train_k_folds_mc, tasks, desc)
 
         self._results = self._execute(evaluate, cv_rows, n_splits, min_steps)
@@ -912,13 +921,10 @@ class BaseML(ABC):
         with stage("Score hold-out", operation=f"fit {len(results)} configuration(s) on the rows before the "
                                                 f"hold-out and score them on its {len(test)} rows"):
             for result in results:
-                columns = result.features_index
-                if columns is not None and list(columns) == list(range(n_columns)):
-                    columns = None
                 encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
                 model = clone(_unfitted_model(result.model), safe=False)
-                estimator = build_estimator(clone(model, safe=False), preprocessing, columns, schema, encoding,
-                                            encoder_options=self._encoder_options())
+                estimator = full_estimator(clone(model, safe=False), preprocessing, result.features_index, n_columns,
+                                           schema, encoding, encoder_options=self._encoder_options())
                 estimator.fit(X[train], y[train])
                 pred, proba = estimator.predict(X[test]), None
                 if classes is not None and hasattr(estimator, "predict_proba"):
@@ -1126,7 +1132,7 @@ def _unfitted_model(model):
     steps = getattr(model, "steps", None)
     if (is_fitted(model) and steps and steps[-1][0] == "model"
             and all(name in ("select", "encode") or name.startswith("pre") for name, _ in steps[:-1])):
-        return steps[-1][1]  # a Pipeline build_estimator made, not one the user passed as a model
+        return steps[-1][1]  # a Pipeline full_estimator made, not one the user passed as a model
     return model
 
 
