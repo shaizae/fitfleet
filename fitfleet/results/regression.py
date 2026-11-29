@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from functools import partial
 from typing import TYPE_CHECKING
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 
 
 class RegressionResults(BaseResults):
-    """Results of a regressor: R², MAE, MSE and RMSE."""
+    """Results of a regressor: R², MAE, MSE, RMSE and MAPE."""
 
     def __init__(self, model: BaseEstimator) -> None:
         """Wrap the regressor `model`; all metrics start at 0."""
@@ -25,11 +26,12 @@ class RegressionResults(BaseResults):
         self._mae = 0.0
         self._mse = 0.0
         self._rmse = 0.0
+        self._mape = math.nan
 
     @property
     def metrics(self) -> dict[str, float]:
-        """R², MAE, MSE and RMSE, by name."""
-        return {"r2": self.r2, "mae": self.mae, "mse": self.mse, "rmse": self.rmse}
+        """R², MAE, MSE, RMSE and MAPE, by name (MAPE is NaN when a target value is 0)."""
+        return {"r2": self.r2, "mae": self.mae, "mse": self.mse, "rmse": self.rmse, "mape": self.mape}
 
     @property
     def r2(self) -> float:
@@ -51,28 +53,38 @@ class RegressionResults(BaseResults):
         """Root mean squared error."""
         return self._rmse
 
+    @property
+    def mape(self) -> float:
+        """Mean absolute percentage error, as a fraction (0.1 = 10%); NaN when a target value is 0."""
+        return self._mape
+
     def _extra_metric_functions(self):
         """Every other built-in regression metric (fitfleet.metrics), and the mean residual (bias,
         reported only: it is best at 0, so it can't rank)."""
         out = [(c.value, partial(Metric(c).of, self)) for c in FilteringCriteriaRegression
                if c.value not in self.metrics]
-        out.append(("mean_residual", lambda: float(np.mean(np.asarray(self._target_test, dtype=float)
-                                                          - np.asarray(self._pred_test, dtype=float)))))
+        out.append(("mean_residual", lambda: float(np.average(np.asarray(self._target_test, dtype=float)
+                                                             - np.asarray(self._pred_test, dtype=float),
+                                                             weights=self._sample_weight))))
         return out
 
     def predict(self) -> None:
         """Predict features_test with self.model, then evaluate()."""
         self.evaluate(self.target_test, self.model.predict(self.features_test))
 
-    def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None) -> None:
-        """Store the predictions, compute the metrics and drop features_test; `proba` is ignored."""
+    def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
+                 sample_weight: np.ndarray | None = None) -> None:
+        """Store the predictions and row weights, compute the (weighted) metrics and drop
+        features_test; `proba` is ignored."""
         self._target_test = y_true
         self._pred_test = y_pred
+        self._sample_weight = sample_weight
         r = FilteringCriteriaRegression
-        self._r2 = Metric(r.r2).compute(y_true, y_pred)
-        self._mae = Metric(r.mae).compute(y_true, y_pred)
-        self._mse = Metric(r.mse).compute(y_true, y_pred)
-        self._rmse = Metric(r.rmse).compute(y_true, y_pred)
+        self._r2 = Metric(r.r2).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._mae = Metric(r.mae).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._mse = Metric(r.mse).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._rmse = Metric(r.rmse).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._mape = Metric(r.mape).compute(y_true, y_pred, sample_weight=sample_weight)
 
         self._features_test = None
 

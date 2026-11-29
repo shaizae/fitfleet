@@ -70,13 +70,13 @@ def test_every_enum_member_is_built_in():
 
 
 def test_custom_metric():
-    errors = Metric("errors", lambda y, pred, proba: float((y != pred).sum()), maximize=False)
+    errors = Metric("errors", lambda y, pred, proba, w: float((y != pred).sum()), maximize=False)
     assert errors.compute(Y, PRED) == 2 and not errors.maximize
-    assert math.isnan(Metric("broken", lambda y, pred, proba: 1 / 0).compute(Y, PRED))
+    assert math.isnan(Metric("broken", lambda y, pred, proba, w: 1 / 0).compute(Y, PRED))
     with pytest.raises(TypeError):
         Metric("no_function")
     with pytest.raises(TypeError):
-        Metric(C.mcc, lambda y, pred, proba: 0)
+        Metric(C.mcc, lambda y, pred, proba, w: 0)
 
 
 def test_resolve():
@@ -114,7 +114,9 @@ def run(imbalanced):
 def test_result_extra_metrics_come_from_metric(run):
     result = run.filter_by(C.roc_auc, refit=False)[0]
     extra = result.extra_metrics
-    assert set(extra) >= {"balanced_accuracy", "mcc", "roc_auc", "log_loss"}
+    assert set(extra) >= {"balanced_accuracy", "mcc"} and not {"roc_auc", "log_loss"} & set(extra)  # main metrics
+    assert result.roc_auc == pytest.approx(sk.roc_auc_score(result.target_test, result._predict_score[:, 1]))
+    assert result.log_loss == pytest.approx(sk.log_loss(result.target_test, result._predict_score))
     assert extra["mcc"] == pytest.approx(sk.matthews_corrcoef(result.target_test, result._pred_test))
 
 
@@ -136,7 +138,7 @@ def test_filter_by_default_is_the_best_and_refits(run):
 
 def test_filter_by_custom_metric(run):
     minority_recall = Metric("minority_recall",
-                             lambda y, pred, proba: float(((pred == 1) & (y == 1)).sum() / (y == 1).sum()))
+                             lambda y, pred, proba, w: float(((pred == 1) & (y == 1)).sum() / (y == 1).sum()))
     top = run.filter_by(minority_recall, top=3, refit=False)
     values = [minority_recall.of(r) for r in top]
     assert values == sorted(values, reverse=True)
@@ -170,7 +172,7 @@ def test_experiment_report_by_any_metric(run, tmp_path):
     assert "best_mcc" in report.summary.columns
     assert "Ranked by       : mcc (higher is better)" in str(report)
     assert "mcc" in report.save_report(str(tmp_path), "html")[0].read_text(encoding="utf-8")
-    custom = run.experiment_report(Metric("errors", lambda y, pred, proba: float((y != pred).sum()), maximize=False))
+    custom = run.experiment_report(Metric("errors", lambda y, pred, proba, w: float((y != pred).sum()), maximize=False))
     assert list(custom.leaderboard["errors"]) == sorted(custom.leaderboard["errors"])
 
 
@@ -196,3 +198,50 @@ def test_score_holdout_by_any_metric():
         run.time_series_split(3, holdout=30)
         scored, = run.score_holdout(criteria=R.median_ae)
     assert len(scored.target_test) == 30
+
+
+# ---------------------------------------------------------------- roc_auc_ovr, log_loss and mape are main metrics
+def test_multiclass_results_have_roc_auc_ovr_and_log_loss(tmp_path):
+    from sklearn.datasets import load_iris
+    X, y = load_iris(return_X_y=True)
+    with Classification() as run:
+        run.set(pd.DataFrame(X), y, [LogisticRegression(max_iter=500), SVC()])
+        results = run.k_folds(3)
+        logistic = next(r for r in results if r.name == "LogisticRegression")
+        svc = next(r for r in results if r.name == "SVC")
+        report = run.experiment_report()
+        assert {"roc_auc_ovr", "log_loss"} <= set(report.leaderboard.columns)
+        best = run.refit([logistic])[0]
+    assert logistic.roc_auc_ovr == pytest.approx(
+        sk.roc_auc_score(logistic.target_test, logistic._predict_score, multi_class="ovr"))
+    assert logistic.log_loss == pytest.approx(sk.log_loss(logistic.target_test, logistic._predict_score))
+    assert math.isnan(svc.log_loss) and math.isnan(svc.roc_auc_ovr)  # no predict_proba
+    assert math.isnan(logistic.roc_auc)  # binary only
+    html = best.save_report(str(tmp_path), "html")[0].read_text(encoding="utf-8")
+    assert "roc_auc_ovr" in html and "log_loss" in html
+
+
+def test_binary_roc_auc_ovr_is_not_applicable_in_the_report(tmp_path, imbalanced):
+    X, y = imbalanced
+    with Classification() as run:
+        run.set(X, y, [LogisticRegression()])
+        result, = run.refit(run.k_folds(3))
+    assert math.isnan(result.roc_auc_ovr) and math.isfinite(result.roc_auc) and math.isfinite(result.log_loss)
+    html = result.save_report(str(tmp_path), "html")[0].read_text(encoding="utf-8")
+    assert "n/a (multiclass targets with predict_proba only)" in html
+
+
+def test_regression_results_have_mape(tmp_path):
+    X, y = make_regression(n_samples=120, n_features=3, noise=5, random_state=0)
+    y = y + 500  # no target is 0
+    with Regression() as run:
+        run.set(pd.DataFrame(X), y, [LinearRegression()])
+        result, = run.refit(run.k_folds(3))
+        assert "mape" in run.experiment_report().leaderboard.columns
+    assert result.mape == pytest.approx(sk.mean_absolute_percentage_error(result.target_test, result._pred_test))
+    assert "mape" not in result.extra_metrics  # a main metric now
+    assert "mape" in result.save_report(str(tmp_path), "html")[0].read_text(encoding="utf-8")
+    zero = Regression()
+    zero.set(pd.DataFrame(X), np.r_[0.0, y[1:]], [LinearRegression()])
+    with zero:
+        assert math.isnan(zero.k_folds(3)[0].mape)

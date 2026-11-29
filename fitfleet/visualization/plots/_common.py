@@ -45,8 +45,9 @@ def fold_scores(ctx: VisualizationContext, view: ResultView) -> np.ndarray | Non
     if len(sizes) < 2 or sizes.sum() != len(view.y_true) or sizes.min() < 2:
         return None
     bounds = np.concatenate([[0], np.cumsum(sizes)])
-    proba = view.proba
-    scores = np.array([ctx.metric_score(view.y_true[a:b], view.y_pred[a:b], None if proba is None else proba[a:b])
+    proba, weights = view.proba, view.sample_weight
+    scores = np.array([ctx.metric_score(view.y_true[a:b], view.y_pred[a:b], None if proba is None else proba[a:b],
+                                        sample_weight=None if weights is None else weights[a:b])
                        for a, b in zip(bounds[:-1], bounds[1:])], dtype=float)
     return None if np.isnan(scores).all() else scores
 

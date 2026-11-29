@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from functools import partial
 from typing import TYPE_CHECKING, Literal
@@ -20,7 +21,8 @@ if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
 
 class ClassificationResults(BaseResults):
-    """Results of a classifier: accuracy and weighted precision / recall / F1.
+    """Results of a classifier: accuracy, weighted precision / recall / F1, ROC AUC (binary) or
+    one vs rest (multiclass), and log loss.
 
     `is_classification` tells the workers to align the predict_proba columns across folds.
     """
@@ -34,11 +36,17 @@ class ClassificationResults(BaseResults):
         self._precision: float = 0
         self._recall: float = 0
         self._f1: float = 0
+        self._roc_auc: float = math.nan
+        self._roc_auc_ovr: float = math.nan
+        self._log_loss: float = math.nan
 
     @property
     def metrics(self) -> dict[str, float]:
-        """Accuracy, precision, recall and F1, by name."""
-        return {"accuracy": self.accuracy, "precision": self.precision, "recall": self.recall, "f1": self.f1}
+        """Accuracy, precision, recall, F1, ROC AUC (binary), ROC AUC one vs rest (multiclass) and log
+        loss, by name (NaN where one doesn't apply: roc_auc needs a binary target, roc_auc_ovr a
+        multiclass one, and the three need predict_proba)."""
+        return {"accuracy": self.accuracy, "precision": self.precision, "recall": self.recall, "f1": self.f1,
+                "roc_auc": self.roc_auc, "roc_auc_ovr": self.roc_auc_ovr, "log_loss": self.log_loss}
 
     @property
     def accuracy(self) -> float:
@@ -59,6 +67,23 @@ class ClassificationResults(BaseResults):
     def f1(self) -> float:
         """F1 score averaged over the classes, weighted by their support."""
         return self._f1
+
+    @property
+    def roc_auc(self) -> float:
+        """ROC AUC of the positive class's probability (binary targets with predict_proba; NaN
+        otherwise - a multiclass target's is roc_auc_ovr)."""
+        return self._roc_auc
+
+    @property
+    def roc_auc_ovr(self) -> float:
+        """ROC AUC of each class against the rest, averaged over the classes (multiclass targets with
+        predict_proba; NaN otherwise - a binary target's is roc_auc)."""
+        return self._roc_auc_ovr
+
+    @property
+    def log_loss(self) -> float:
+        """Log loss of the predicted probabilities, lower is better (NaN without predict_proba)."""
+        return self._log_loss
 
     def _proba_classes(self) -> np.ndarray | None:
         """The class each predict_proba column belongs to, or None if that can't be told."""
@@ -90,16 +115,24 @@ class ClassificationResults(BaseResults):
         proba = self.model.predict_proba(self.features_test) if hasattr(self.model, "predict_proba") else None
         self.evaluate(self.target_test, pred, proba)
 
-    def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None) -> None:
-        """Store the predictions and class probabilities `proba`, compute the metrics and drop features_test."""
+    def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
+                 sample_weight: np.ndarray | None = None) -> None:
+        """Store the predictions, class probabilities `proba` and row weights, compute the (weighted)
+        metrics and drop features_test."""
         self._target_test = y_true
         self._pred_test = y_pred
         self._predict_score = proba
+        self._sample_weight = sample_weight
         c = FilteringCriteriaClassification
-        self._accuracy = Metric(c.accuracy).compute(y_true, y_pred)
-        self._precision = Metric(c.precision).compute(y_true, y_pred)
-        self._recall = Metric(c.recall).compute(y_true, y_pred)
-        self._f1 = Metric(c.f1).compute(y_true, y_pred)
+        self._accuracy = Metric(c.accuracy).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._precision = Metric(c.precision).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._recall = Metric(c.recall).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._f1 = Metric(c.f1).compute(y_true, y_pred, sample_weight=sample_weight)
+        classes = self._proba_classes()  # None when the proba columns can't be matched to classes
+        proba = None if classes is None else proba
+        self._roc_auc = Metric(c.roc_auc).compute(y_true, y_pred, proba, classes, sample_weight)
+        self._roc_auc_ovr = Metric(c.roc_auc_ovr).compute(y_true, y_pred, proba, classes, sample_weight)
+        self._log_loss = Metric(c.log_loss).compute(y_true, y_pred, proba, classes, sample_weight)
         self._features_test = None
 
     def plot_confusion_matrix(self, labels: np.ndarray | list | None = None,

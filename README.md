@@ -93,6 +93,23 @@ with Classification() as run:
 - `run.groups` returns the group of every row (the labels you passed) as a NumPy array, or `None` without groups.
 - Halving rounds and `feature_selection`'s 10% hold-out pick whole groups too.
 
+## Sample weights: some rows count more
+
+```python
+with Regression() as run:
+    run.set(X, y, models, sample_weight=w)    # one non-negative weight per row
+    run.k_folds(5)
+```
+
+- Every fit gets the weights of its training rows: each fold, `refit()`, `score_holdout()` and models saved while
+  training. Through a Pipeline (preprocessing, encoding) the weights go to the model; those steps fit unweighted.
+- Every metric is weighted by the weights of the rows it scores, per fold too (except `max_error`: the largest
+  error is the same whatever the weights). The reports say "weighted" next to the rows evaluated.
+- A model whose `fit()` takes no `sample_weight` (e.g. `KNeighborsClassifier`) trains unweighted, with a
+  warning; its scores are still weighted.
+- The weights follow the rows: `set(time=)` sorts them, `feature_selection` holds them out with its rows, and
+  halving rounds and groups keep them aligned. `run.sample_weight` returns them.
+
 ## Time series: never train on the future
 
 `time_series_split()` validates walk-forward (scikit-learn's `TimeSeriesSplit`): each split trains on
@@ -215,18 +232,24 @@ run.filter_by("balanced_accuracy", at_least=0.8, top=3, refit=False)  # a name w
 run.search("halving", select_by=C.roc_auc)            # halving keeps the best by ROC AUC
 run.experiment_report(C.mcc)                          # leaderboard ranked by MCC, with an mcc column
 
-minority_recall = Metric("minority_recall", lambda y, pred, proba: ((pred == 1) & (y == 1)).sum() / (y == 1).sum())
+minority_recall = Metric("minority_recall", lambda y, pred, proba, w: ((pred == 1) & (y == 1)).sum() / (y == 1).sum())
 run.filter_by(minority_recall, top=3)                 # your own metric
 ```
 
+- Main metrics (on every result, in the leaderboard and in every model report): classification `accuracy`,
+  `precision`, `recall`, `f1`, `roc_auc` (binary), `roc_auc_ovr` (multiclass), `log_loss`; regression `r2`, `mae`,
+  `mse`, `rmse`, `mape`. A main metric that doesn't apply (a binary target for `roc_auc_ovr`, a multiclass one
+  for `roc_auc`, no `predict_proba`, a target of 0 for `mape`)
+  is NaN, and reports show "n/a" with the reason.
 - Classification: `accuracy`, `precision`, `recall`, `f1` (weighted), `balanced_accuracy`, `macro_precision`,
   `macro_recall`, `macro_f1`, `mcc`, `cohen_kappa`, and with `predict_proba` `roc_auc`, `average_precision`,
   `brier` (binary), `roc_auc_ovr` (multiclass), `log_loss`. Regression: `r2`, `mae`, `mse`, `rmse`,
   `explained_variance`, `median_ae`, `max_error`, `mape`. `member.maximize` tells the direction: losses and
   errors are minimized.
 - `Metric(member)` knows how to compute a built-in metric. `Metric(name, function, maximize=True)` is your own:
-  `function(y_true, y_pred, proba)`; for classification `y` is label-encoded (0, 1, ...) and `proba` (None for
-  a model without `predict_proba`) has one column per class.
+  `function(y_true, y_pred, proba, sample_weight)`; for classification `y` is label-encoded (0, 1, ...) and
+  `proba` (None for a model without `predict_proba`) has one column per class; `sample_weight` is the rows'
+  weights from `set(sample_weight=)`, or None.
 - Metrics are computed from the stored out-of-sample predictions, so nothing is retrained. A result the metric
   can't be computed for (ROC AUC without `predict_proba`) ranks last and never passes a filter.
 - `filter_by()` without `top` / `at_least` / `at_most` returns the best result (all ties), refitted, as before.

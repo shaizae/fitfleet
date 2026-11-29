@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.pipeline import Pipeline
+from sklearn.utils.validation import has_fit_parameter
 
 from fitfleet.encoding import build_encoder
 from fitfleet.results.base import BaseResults
@@ -77,6 +78,29 @@ def build_estimator(model, preprocessing: list | None, features_index=None, sche
     return Pipeline(steps + [("model", model)])
 
 
+def weight_key(estimator) -> str | None:
+    """The fit() keyword that hands sample weights to the model at the end of `estimator`
+    ("sample_weight", or "model__sample_weight" through a Pipeline), or None when that model's
+    fit() takes no sample_weight (it then trains unweighted)."""
+    if isinstance(estimator, Pipeline):
+        name, last = estimator.steps[-1]
+        key = weight_key(last)
+        return None if key is None else f"{name}__{key}"
+    try:
+        return "sample_weight" if has_fit_parameter(estimator, "sample_weight") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def fit_weighted(estimator, X, y, sample_weight=None):
+    """estimator.fit(X, y), with the row weights when there are any and its model takes them.
+    Preprocessing and encoding steps are fitted unweighted."""
+    key = None if sample_weight is None else weight_key(estimator)
+    if key is None:
+        return estimator.fit(X, y)
+    return estimator.fit(X, y, **{key: sample_weight})
+
+
 def full_estimator(model, preprocessing: list | None, features_index, n_columns: int,
                    schema: ColumnSchema | None = None, encoding: str = "auto", encoder_options: dict | None = None):
     """The estimator BaseML.refit() fits: it takes raw rows with every column, so once fitted it
@@ -128,6 +152,7 @@ class TrainData:
     encoding_searched: bool = False  # the encoding came from the hyper-parameter grid: report it
     save: SaveSettings = None  # save the model / report from the worker once trained (None: don't)
     save_name: str = None  # subfolder of save.folder for this configuration
+    weights: SharedMemory = None  # weight of every row (set(sample_weight=)), or None
 
     @property
     def mixed(self) -> bool:

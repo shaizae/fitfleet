@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Self
 
 import numpy as np
 
+from fitfleet.metrics import format_value
 from fitfleet.model import SavedModel
 from fitfleet.utils import ReportFormat, ValidationType, create_path, in_enum, is_fitted
 
@@ -58,6 +59,7 @@ class BaseResults(ABC):
         self._features_test = None
         self._target_test = None
         self._pred_test = None
+        self._sample_weight = None  # weight of each test row (set(sample_weight=)), or None
         self._validation = ""
         self.features_index = None
         self.feature_columns = None
@@ -201,11 +203,13 @@ class BaseResults(ABC):
         if len(sizes) < 2 or sizes.sum() != len(y) or sizes.min() < 2:
             return None
         proba = getattr(self, "_predict_score", None)
+        weights = getattr(self, "_sample_weight", None)
         bounds = np.concatenate([[0], np.cumsum(sizes)])
         rows = []
         for a, b in zip(bounds[:-1], bounds[1:]):
             part = type(self)(self.model)
-            part.evaluate(y[a:b], pred[a:b], None if proba is None else proba[a:b])
+            part.evaluate(y[a:b], pred[a:b], None if proba is None else proba[a:b],
+                          None if weights is None else weights[a:b])
             rows.append({"rows": int(b - a), **part.metrics})
         table = pd.DataFrame(rows, index=pd.RangeIndex(1, len(rows) + 1, name="fold"))
         trained = self.train_sizes
@@ -228,12 +232,13 @@ class BaseResults(ABC):
     def evaluation_rows(self) -> str:
         """How many rows the metrics were computed on, and how they were split into folds."""
         n = 0 if self._target_test is None else len(self._target_test)
+        weighted = ", weighted" if getattr(self, "_sample_weight", None) is not None else ""
         sizes = self.fold_sizes
         if sizes is None or len(sizes) < 2:
-            return f"{n} rows"
+            return f"{n} rows{weighted}"
         low, high = int(np.min(sizes)), int(np.max(sizes))
         each = f"{low}" if low == high else f"{low}-{high}"
-        return f"{n} rows in {len(sizes)} folds ({each} rows each)"
+        return f"{n} rows in {len(sizes)} folds ({each} rows each){weighted}"
 
     def to_model(self) -> SavedModel:
         """The fitted model with its column names, labels and scores, ready to save or predict."""
@@ -323,7 +328,7 @@ class BaseResults(ABC):
                         landscape_pages=False)
         pdf.key_values("Executive Summary", [("model", self.name), ("validation", str(self.validation) or "n/a"),
                                              ("evaluated on", self.evaluation_rows())]
-                       + [(k, f"{v:.4f}") for k, v in self.metrics.items()]
+                       + [(k, format_value(k, v)) for k, v in self.metrics.items()]
                        + ([("fit + predict time", f"{self.fit_time:.3f} s")] if self.fit_time is not None else []))
         extra = self.extra_metrics
         if extra:
@@ -368,8 +373,9 @@ class BaseResults(ABC):
         ...
 
     @abstractmethod
-    def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None) -> None:
-        """Store out-of-sample predictions and compute the metrics from them."""
+    def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
+                 sample_weight: np.ndarray | None = None) -> None:
+        """Store out-of-sample predictions (and the weight of each row) and compute the metrics from them."""
         ...
 
     @abstractmethod

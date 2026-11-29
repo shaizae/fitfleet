@@ -29,7 +29,7 @@ from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSet
 from fitfleet.target import Target
 from fitfleet.tracking import TrackedTask, current_stage, execution, stage, tracked
 from fitfleet.workers import init_worker, train_k_folds_mc, train_test_split_mc, select_k_best_many
-from fitfleet.train_data import TrainData, KFoldsTrainData, SaveSettings, full_estimator
+from fitfleet.train_data import TrainData, KFoldsTrainData, SaveSettings, fit_weighted, full_estimator, weight_key
 from fitfleet.utils import ReportFormat, Sound, ValidationType, is_fitted, create_shared_memory, cleanup_shared_memory, run_block_name, \
     SharedMemory
 from fitfleet.utils.feature_selection import brute_force, fill_missing, select_k_best_columns
@@ -105,6 +105,8 @@ class BaseML(ABC):
         self._train_index = None  # rows used for training by the last train_test_split
         self._groups = None  # group code (0..n_groups-1) of every row, or None (no groups given to set())
         self._group_labels = None  # the group of every row as set() got it, or None
+        self._weights = None  # set(sample_weight=): the weight of every row, or None
+        self._weights_shared = None  # the weights in shared memory during a run
         self._time = None  # set(time=...): the time of every row (rows are sorted by it), or None
         self._unsorted_dates: list[str] = []  # date columns whose values are not in row order
         self._holdout = None  # (train rows, hold-out rows) of the last time_series_split(holdout=)
@@ -126,7 +128,7 @@ class BaseML(ABC):
             categorical: list[str] | None = None, numeric: list[str] | None = None,
             ordinal: dict[str, list] | None = None, datetime: list[str] | None = None,
             text: list[str] | None = None, drop_ids: bool = True, groups: np.ndarray | Series | None = None,
-            time: str | np.ndarray | Series | None = None):
+            time: str | np.ndarray | Series | None = None, sample_weight: np.ndarray | Series | None = None):
         """The data and the models to try.
 
         `features` may mix numeric, boolean, categorical (text / pandas category), ordinal and
@@ -149,7 +151,13 @@ class BaseML(ABC):
         `features` (it stays a feature) or one value per row (dates, timestamps or numbers). The
         rows (with their target and groups) are sorted by it, oldest first, so the time order
         doesn't depend on the order the rows came in. feature_selection() then holds out the
-        oldest rows instead of random ones."""
+        oldest rows instead of random ones.
+
+        sample_weight: optional. How much each row counts, one non-negative value per row (a
+        NumPy array or Series). Every model is fitted with the weights of its training rows (a
+        model whose fit() takes no sample_weight trains unweighted, with a warning), and every
+        metric is weighted by the weights of the rows it scores. The weights follow the rows:
+        time= sorting, feature_selection's hold-out and halving rounds keep them aligned."""
         features, target = to_pandas(features), to_pandas(target)
         if isinstance(target, Series):
             target = target.to_numpy(copy=True)
@@ -159,17 +167,22 @@ class BaseML(ABC):
             if not isinstance(groups, (np.ndarray, Series)):
                 raise TypeError(f"groups must be a numpy array or a Series, not {type(groups).__name__}")
             group_values = np.asarray(groups)
+        weights = self._weight_values(sample_weight, len(target))
         self._time, self._holdout, self._unsorted_dates = None, None, []
         if time is not None:
             times = self._time_values(time, features, len(target))
             order = np.argsort(times, kind="stable")  # equal times keep their order
             if (order != np.arange(len(order))).any():
-                features = features.iloc[order].reset_index(drop=True) if isinstance(features, DataFrame)                     else np.asarray(features)[order]
+                features = (features.iloc[order].reset_index(drop=True) if isinstance(features, DataFrame)
+                            else np.asarray(features)[order])
                 target = np.asarray(target)[order]
                 if group_values is not None:
                     group_values = group_values[order]
+                if weights is not None:
+                    weights = weights[order]
             self._time = times[order]
         self._groups = self._group_codes(group_values, len(target))
+        self._weights = weights
         self._group_labels = None if self._groups is None else np.asarray(group_values).copy()
 
         schema = None
@@ -217,6 +230,34 @@ class BaseML(ABC):
         return codes.astype(np.int64)
 
     @staticmethod
+    def _weight_values(sample_weight, n_rows: int) -> np.ndarray | None:
+        """set(sample_weight=...) as a float array, checked: one finite value >= 0 per row, not all 0."""
+        if sample_weight is None:
+            return None
+        values = to_pandas(sample_weight)
+        if not isinstance(values, (np.ndarray, Series)):
+            raise TypeError(f"sample_weight must be a numpy array or a Series, not {type(values).__name__}")
+        try:
+            values = np.asarray(values, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError("sample_weight must hold numbers") from None
+        if values.ndim != 1 or len(values) != n_rows:
+            raise ValueError(f"sample_weight must have one value per row ({n_rows}), not shape {values.shape}")
+        if not np.isfinite(values).all():
+            raise ValueError("sample_weight has missing or infinite values: every row needs a weight")
+        if (values < 0).any():
+            raise ValueError("sample_weight can't be negative")
+        if not (values > 0).any():
+            raise ValueError("sample_weight is 0 for every row")
+        return values.copy()
+
+    @property
+    def sample_weight(self) -> np.ndarray | None:
+        """The weight of every row from set(sample_weight=...), or None. A copy; rows that
+        feature_selection held out are no longer included."""
+        return None if self._weights is None else self._weights.copy()
+
+    @staticmethod
     def _time_values(time, features, n_rows: int) -> np.ndarray:
         """set(time=...) as one sortable value per row: a column name of `features`, or values."""
         if isinstance(time, str):
@@ -225,8 +266,8 @@ class BaseML(ABC):
             values = features[time]
         else:
             values = to_pandas(time)
-            if not isinstance(values, (np.ndarray, Series)):
-                raise TypeError(f"time must be a column name, a numpy array or a Series, not {type(values).__name__}")
+            if not isinstance(values, (np.ndarray, Series, pd.Index)):
+                raise TypeError(f"time must be a column name, a numpy array, a Series or an Index, not {type(values).__name__}")
             values = np.asarray(values)
             if values.ndim != 1 or len(values) != n_rows:
                 raise ValueError(f"time must have one value per row ({n_rows}), not shape {values.shape}")
@@ -280,7 +321,8 @@ class BaseML(ABC):
         target_query: a SELECT returning exactly one column: the target, for the same rows in the
         same order as features_query (give both the same ORDER BY).
         params: optional query parameters, passed with both queries (e.g. %(name)s placeholders).
-        Other keyword arguments (categorical, numeric, ordinal, datetime, text, drop_ids, groups, time) go to
+        Other keyword arguments (categorical, numeric, ordinal, datetime, text, drop_ids, groups, time,
+        sample_weight) go to
         set()."""
         features, target = read_postgres(connection, features_query, target_query, params)
         if features.shape[1] == 0 or len(features) == 0:
@@ -415,9 +457,22 @@ class BaseML(ABC):
         with stage("Share data with workers", operation="copy features and target into shared memory") as s:
             X = self._share(self._training_features(), "features")
             y = self._share(self.targets.data, "target")
+            self._weights_shared = None if self._weights is None else self._share(self._weights, "weights")
             s.annotate(rows=int(X.shape[0]), columns=int(X.shape[1]) if len(X.shape) > 1 else 1,
-                       megabytes=round((X.array.nbytes + y.array.nbytes) / 2 ** 20, 3))
+                       megabytes=round((X.array.nbytes + y.array.nbytes) / 2 ** 20, 3),
+                       weighted=self._weights is not None)
+        self._warn_unweighted_models()
         return X, y
+
+    def _warn_unweighted_models(self):
+        """With sample_weight: warn once per run about models whose fit() can't take weights."""
+        if self._weights is None:
+            return
+        names = sorted({type(td.model).__name__ for td in self._train_data if weight_key(td.model) is None})
+        if names:
+            warnings.warn(f"{', '.join(names)} can't take sample_weight in fit(): "
+                          f"{'it trains' if len(names) == 1 else 'they train'} without the weights "
+                          f"(the scores are still weighted)", stacklevel=4)
 
     def _run_metadata(self) -> dict:
         """What a run trains, for its execution record (shapes and names only, never data)."""
@@ -459,6 +514,7 @@ class BaseML(ABC):
         td.set_features_selection(list(candidate.features) if candidate.features is not None else None)
         td.preprocessing = preprocessing
         td.candidate_id = candidate_id
+        td.weights = self._weights_shared
         params = dict(candidate.params or {})
         encoding = params.pop(ENCODING_PARAM, None)
         if self.features.mixed:
@@ -918,7 +974,7 @@ class BaseML(ABC):
             criteria = self._criteria() if criteria is None else self._metric(criteria)
             results = rank(self._results, criteria, self.features.n_selectable)[:1]
         train, test = self._holdout
-        X, y = self._training_features(), self.targets.data
+        X, y, weights = self._training_features(), self.targets.data, self._weights
         preprocessing = self.features.preprocessing
         n_columns = self.features.n_selectable
         schema = self.features.schema if self.features.mixed else None
@@ -932,13 +988,13 @@ class BaseML(ABC):
                 model = clone(_unfitted_model(result.model), safe=False)
                 estimator = full_estimator(clone(model, safe=False), preprocessing, result.features_index, n_columns,
                                            schema, encoding, encoder_options=self._encoder_options())
-                estimator.fit(X[train], y[train])
+                fit_weighted(estimator, X[train], y[train], None if weights is None else weights[train])
                 pred, proba = estimator.predict(X[test]), None
                 if classes is not None and hasattr(estimator, "predict_proba"):
                     proba = np.zeros((len(test), len(classes)))
                     proba[:, np.searchsorted(classes, estimator.classes_)] = estimator.predict_proba(X[test])
                 out = self.results_type(model)
-                out.evaluate(y[test], pred, proba)
+                out.evaluate(y[test], pred, proba, None if weights is None else weights[test])
                 out.validation = ValidationType.holdout
                 out.features_index = result.features_index
                 out.candidate_id = result.candidate_id
@@ -983,6 +1039,8 @@ class BaseML(ABC):
         target = self.targets.pop_index(held_out)
         if self._time is not None:
             self._time = np.delete(self._time, held_out)
+        if self._weights is not None:
+            self._weights = np.delete(self._weights, held_out)
         if self._groups is not None:  # one group per remaining row, codes 0..n_groups-1
             self._groups = np.unique(np.delete(self._groups, held_out), return_inverse=True)[1].astype(np.int64)
             self._group_labels = np.delete(self._group_labels, held_out)
@@ -1089,7 +1147,7 @@ class BaseML(ABC):
         """Summary of every configuration the last run trained (classification or regression).
 
         criteria: metric to rank by (default accuracy / r2): any metric filter_by() takes; when it
-        is not one of the four main ones it gets its own leaderboard column. Hyper-parameters set with
+        is not one of the results' main metrics it gets its own leaderboard column. Hyper-parameters set with
         set_hyper_parameters() are listed per configuration; all_params=True lists every one.
         Returns an ExperimentReport: print() it, or use .leaderboard / .summary / .best,
         .save_csv(folder) and .save_report(folder, ReportFormat.pdf | .html | .dual).
@@ -1155,7 +1213,7 @@ class BaseML(ABC):
             encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
             estimator = full_estimator(result.model, preprocessing, result.features_index, n_columns, schema,
                                        encoding, encoder_options=self._encoder_options())
-            estimator.fit(X[rows], y[rows])
+            fit_weighted(estimator, X[rows], y[rows], None if self._weights is None else self._weights[rows])
             result.model = estimator
         return results
 

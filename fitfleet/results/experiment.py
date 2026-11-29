@@ -33,7 +33,7 @@ def leaderboard(ranked: list[BaseResults], grid: dict[str, list] | None, feature
     """One row per configuration, in the given order; the index is the rank (1 = best).
     grid: only these hyper-parameters are listed (None = every parameter of the model).
     criteria: the ranking metric; one the results don't list in .metrics (e.g. "roc_auc" or a
-    custom Metric) gets its own column after the four main metrics (NaN where it can't be computed).
+    custom Metric) gets its own column after the main metrics (NaN where it can't be computed).
     Features are named after the columns only while the matrix still has one column per name
     (no polynomial expansion); otherwise they are listed as x<index>."""
     names = list(features.columns) if features.columns is not None else None
@@ -210,7 +210,7 @@ class ExperimentReport:
         yield f"Best: {best['model']}  {self.criteria.name}={best[self.criteria.name]:.4f}"
         yield f"  params  : {best['params'] or '(defaults)'}"
         yield f"  features: {best['n_features']} ({best['features']})"
-        yield "  " + "  ".join(f"{m}={best[m]:.4f}" for m in self.metric_names)
+        yield "  " + "  ".join(f"{m}={best[m]:.4f}" for m in self.metric_names if np.isfinite(best[m]))
         extra = self._best_per_model[best["model"]].extra_metrics if best["model"] in self._best_per_model else {}
         if extra:
             for line in textwrap.wrap("  ".join(f"{m}={v:.4f}" for m, v in extra.items()), 110):
@@ -314,7 +314,7 @@ class ExperimentReport:
         pdf.key_values(section, [
             ("best configuration", f"{best['model']}  (rank #1)"),
             (f"{metric}", f"{best[metric]:.4f}  ({direction})"),
-            ("all metrics", ", ".join(f"{m} {best[m]:.4f}" for m in self.metric_names)),
+            ("all metrics", ", ".join(f"{m} {best[m]:.4f}" for m in self.metric_names if np.isfinite(best[m]))),
         ] + ([("additional metrics", ", ".join(f"{m} {v:.4f}" for m, v in best_extra.items()))]
              if len(best_extra) else []) + [
             ("hyper-parameters", best["params"] or "(defaults)"),

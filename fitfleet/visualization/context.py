@@ -41,6 +41,7 @@ class ResultView:
     features_index: tuple[int, ...] | None
     feature_columns: tuple[str, ...] | None
     class_names: tuple[str, ...] | None
+    sample_weight: np.ndarray | None = None  # weight of each scored row (set(sample_weight=)), or None
 
     @classmethod
     def of(cls, result: BaseResults, rank: int | None = None, label: str | None = None,
@@ -70,7 +71,8 @@ class ResultView:
             validation=str(result.validation), model=model, fitted=fitted,
             features_index=None if index is None else tuple(int(i) for i in index),
             feature_columns=None if columns is None else tuple(str(c) for c in columns),
-            class_names=None if names is None else tuple(str(c) for c in names))
+            class_names=None if names is None else tuple(str(c) for c in names),
+            sample_weight=_array(getattr(result, "_sample_weight", None)))
 
     @property
     def residuals(self) -> np.ndarray:

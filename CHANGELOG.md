@@ -7,6 +7,11 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## 0.4.0 - unreleased
 
 ### Added
+- `set(..., sample_weight=w)`: one non-negative weight per row. Every fit gets its training rows' weights
+  (each fold, `refit()`, `score_holdout()`, models saved while training; through a Pipeline they go to the model),
+  and every metric is weighted (except `max_error`), per fold too. A model whose `fit()` takes no
+  `sample_weight` trains unweighted with a warning. The weights follow the rows through `time=` sorting,
+  `feature_selection` and halving; `run.sample_weight` returns them.
 - Rank and filter by any metric: `FilteringCriteriaClassification` now lists all 15 classification metrics
   fitfleet computes (adds `balanced_accuracy`, `macro_precision`, `macro_recall`, `macro_f1`, `mcc`,
   `cohen_kappa`, `roc_auc`, `average_precision`, `brier`, `roc_auc_ovr`, `log_loss`) and
@@ -14,9 +19,15 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   `filter_by()`, `experiment_report()`, `search(select_by=)` and `score_holdout(criteria=)` take any member, its
   name, or a `fitfleet.Metric`. Computed from the stored out-of-sample predictions (no retraining); a result
   the metric can't be computed for ranks last. The leaderboard gets a column for a ranking metric outside the
-  main four.
+  results' main metrics.
+- `roc_auc`, `roc_auc_ovr` and `log_loss` are now main classification metrics (`result.roc_auc`,
+  `result.roc_auc_ovr`, `result.log_loss`), and
+  `mape` a main regression metric (`result.mape`): they are in `result.metrics`, the leaderboard, `fold_metrics()`
+  and every model report's summary, instead of only in the additional metrics. Where one doesn't apply (a binary
+  target for `roc_auc_ovr`, a multiclass one for `roc_auc`, no `predict_proba`, a target of 0 for `mape`) it is NaN, and reports show
+  "n/a (reason)".
 - `fitfleet.Metric`: `Metric(member)` knows how to compute every built-in metric and its direction;
-  `Metric(name, function, maximize=True)` with `function(y_true, y_pred, proba)` is your own. The results'
+  `Metric(name, function, maximize=True)` with `function(y_true, y_pred, proba, sample_weight)` is your own. The results'
   metrics, extra metrics and plots are all computed through it (new module `fitfleet.metrics`).
 - `filter_by(criteria=None, top=, at_least=, at_most=, refit=True)`: the `top` best, results within bounds,
   or (as before) the best result and its ties; `criteria` defaults to the search metric.
