@@ -36,7 +36,7 @@ TASKS = {
     "classification": (Classification, FilteringCriteriaClassification, "accuracy"),
     "regression": (Regression, FilteringCriteriaRegression, "r2"),
 }
-VALIDATIONS = ("train_test_split", "k_folds", "leave_one_out")
+VALIDATIONS = ("train_test_split", "k_folds", "leave_one_out", "time_series_split")
 PREPROCESSING = ("standard_scaler", "min_max_scaler", "polynomial_features")
 
 EXAMPLE_CONFIG = '''\
@@ -61,8 +61,8 @@ task = "classification"      # or "regression"
 # max_onehot = 40            # auto: wider categorical columns are target encoded instead of one-hot
 
 [run]
-validation = "k_folds"       # train_test_split | k_folds | leave_one_out
-n_splits = 5                 # k_folds only
+validation = "k_folds"       # train_test_split | k_folds | leave_one_out | time_series_split (rows in time order)
+n_splits = 5                 # k_folds and time_series_split
 # train_ratio = 0.8          # train_test_split only: fraction of rows used for training
 select_by = "accuracy"       # classification: accuracy f1 precision recall | regression: r2 mae mse rmse
 random_state = 0
@@ -436,6 +436,8 @@ class Experiment:
                     results = run.train_test_split(self.train_ratio)
                 elif self.validation == "leave_one_out":
                     results = run.leave_one_out()
+                elif self.validation == "time_series_split":
+                    results = run.time_series_split(self.n_splits)
                 else:
                     results = run.k_folds(self.n_splits)
                 step.annotate(configurations=len(results))

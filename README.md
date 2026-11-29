@@ -95,6 +95,46 @@ with Classification() as run:
 - `run.groups` returns the group of every row (the labels you passed) as a NumPy array, or `None` without groups.
 - Halving rounds and `feature_selection`'s 10% hold-out pick whole groups too.
 
+## Time series: never train on the future
+
+`time_series_split()` validates walk-forward (scikit-learn's `TimeSeriesSplit`): each split trains on
+everything before its test block and tests on the next block. The first block is only trained on.
+The rows must be in time order: `set(..., time=)` sorts them for you.
+
+```python
+with Regression() as run:
+    run.set(X, y, models, time="date")                # sort rows (and target, groups) by the date column
+    run.time_series_split(5)                          # 5 walk-forward splits
+    run.time_series_split(5, gap=7, max_train_size=365, test_size=30)
+
+    results = run.time_series_split(5, holdout=0.2)   # keep the newest 20% out of every split
+    final, = run.score_holdout()                      # the best configuration, scored once on them
+    print(results[0].fold_metrics())                  # a score per split, oldest first, with train_rows
+    print(results[0].metric_trend())                  # slope of each score from split to split (drift)
+```
+
+- `time`: a column name of `X` (it stays a feature) or one value per row; text dates are parsed as dates.
+  Without it, `time_series_split()` warns when a date column goes back in time from one row to the next,
+  and with it, it warns when rows share a time (pass the time as `groups=` to keep each step together).
+- `gap`: rows skipped between training and testing (e.g. to avoid lagged-feature leakage).
+- `max_train_size`: train only on the latest rows (a sliding window); `test_size`: rows per test block.
+- `holdout`: the newest rows (an int) or share of rows (a float) left out of the search.
+  `score_holdout(results=None, criteria=None)` fits configurations (default: the best one) on the rows before
+  them, minus `gap`, and scores them there; it returns new results with `validation == "holdout"` and
+  fitted models.
+- With `groups=` in `set()`, a group is one time step (a day, a week, ...): groups are ordered by first
+  appearance and never split, and `gap` / `test_size` / `max_train_size` / `holdout` count groups, not rows.
+- Classification: a split whose training rows hold one class is refused before training (use fewer splits);
+  a split that tests a class it never trained on gives a warning.
+- `fold_metrics()` has a `train_rows` column for time series, and `metric_trend()` gives the slope of each metric
+  over the splits: falling accuracy / r2 (or rising errors) means the model does worse on newer data. The
+  result's report shows both.
+- With `time=`, `feature_selection()` holds out the oldest 10% instead of a random 10% (`oldest=` overrides),
+  so the rows left stay one unbroken stretch of time.
+- Halving search keeps every round big enough for the splits and `gap`.
+- Results get `validation == "time_series_split"`; the final model (`refit`) is fit on all rows.
+- In the CLI config: `validation = "time_series_split"` with `n_splits`.
+
 ## Command line
 
 ```

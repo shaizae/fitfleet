@@ -47,6 +47,7 @@ class BaseResults(ABC):
     Workers also record `fit_time` (seconds to fit and predict every split of this
     configuration, on one worker core) and, for k-fold runs, `fold_sizes` (rows per
     fold, in the order the pooled predictions are stored); both stay None otherwise.
+    time_series_split results also record `train_sizes` (training rows of each split).
     """
 
     def __init__(self, model: BaseEstimator) -> None:
@@ -64,6 +65,7 @@ class BaseResults(ABC):
         self.candidate_id = None
         self.fit_time: float | None = None
         self.fold_sizes: np.ndarray | None = None
+        self.train_sizes: np.ndarray | None = None  # time_series_split: training rows of each split
 
     @property
     def name(self) -> str:
@@ -184,7 +186,9 @@ class BaseResults(ABC):
         """The ranking metrics on each validation fold, one row per fold (k-fold results only).
 
         The pooled predictions are stored fold by fold (`fold_sizes`); None when the folds are not
-        recorded (train / test split), or are single rows (leave-one-out)."""
+        recorded (train / test split), or are single rows (leave-one-out). For time_series_split
+        the folds are the splits, oldest first, with a `train_rows` column: a score that falls
+        from split to split means the model does worse on newer data (drift)."""
         import pandas as pd
         sizes, y, pred = self.fold_sizes, self._target_test, self._pred_test
         if sizes is None or y is None or pred is None:
@@ -199,7 +203,23 @@ class BaseResults(ABC):
             part = type(self)(self.model)
             part.evaluate(y[a:b], pred[a:b], None if proba is None else proba[a:b])
             rows.append({"rows": int(b - a), **part.metrics})
-        return pd.DataFrame(rows, index=pd.RangeIndex(1, len(rows) + 1, name="fold"))
+        table = pd.DataFrame(rows, index=pd.RangeIndex(1, len(rows) + 1, name="fold"))
+        trained = self.train_sizes
+        if trained is not None and len(trained) == len(table):
+            table.insert(1, "train_rows", np.asarray(trained, dtype=int))
+        return table
+
+    def metric_trend(self) -> dict[str, float] | None:
+        """time_series_split: how much each ranking metric changes per split, from the oldest test
+        block to the newest (the slope of a straight line through the split scores). For a metric
+        where higher is better (accuracy, r2) a negative trend means the model does worse on newer
+        data; for errors (mae, rmse) a positive one does. None for other validations."""
+        folds = self.fold_metrics()
+        if folds is None or "train_rows" not in folds or len(folds) < 3:
+            return None
+        x = np.arange(len(folds), dtype=float)
+        return {column: float(np.polyfit(x, folds[column].to_numpy(dtype=float), 1)[0])
+                for column in folds.columns if column not in ("rows", "train_rows")}
 
     def evaluation_rows(self) -> str:
         """How many rows the metrics were computed on, and how they were split into folds."""
@@ -313,11 +333,24 @@ class BaseResults(ABC):
         folds = self.fold_metrics()
         if folds is not None:
             section = "Cross-Validation Analysis"
-            pdf.paragraph(section, "Each metric computed on every validation fold separately. The pooled values "
-                                   "in the summary use every row at once, so they are not exactly the mean of "
-                                   "the folds. Folds share training rows: the spread understates the true variance.")
-            stats = folds.drop(columns=["rows"]).agg(["mean", "std"]).rename(index={"std": "sd"})
-            pdf.table(section, pd.concat([folds.astype({"rows": object}), stats]).rename_axis("fold"))
+            counts = [c for c in ("rows", "train_rows") if c in folds]
+            if "train_rows" in folds:
+                text = ("Each metric computed on every walk-forward split separately, oldest test block first; "
+                        "each split trains only on rows before its test block (train_rows). The pooled values "
+                        "in the summary use every tested row at once, so they are not exactly the mean of "
+                        "the splits.")
+                trend = self.metric_trend()
+                if trend:
+                    text += " Trend per split (slope from oldest to newest): " + ", ".join(
+                        f"{k} {v:+.4f}" for k, v in trend.items()) + "."
+                pdf.paragraph(section, text)
+            else:
+                pdf.paragraph(section, "Each metric computed on every validation fold separately. The pooled values "
+                                       "in the summary use every row at once, so they are not exactly the mean of "
+                                       "the folds. Folds share training rows: the spread understates the true "
+                                       "variance.")
+            stats = folds.drop(columns=counts).agg(["mean", "std"]).rename(index={"std": "sd"})
+            pdf.table(section, pd.concat([folds.astype({c: object for c in counts}), stats]).rename_axis("fold"))
         from fitfleet.results.experiment import _add_execution
         _add_execution(pdf, self._execution)  # the run's log, as the "Execution Summary" section
         return pdf.write(stem, report_format, visualizations)

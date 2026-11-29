@@ -7,6 +7,25 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## 0.3.0 - unreleased
 
 ### Added
+- `time_series_split(n_splits, gap=, test_size=, max_train_size=)`: walk-forward validation with
+  scikit-learn's `TimeSeriesSplit` (rows in time order; a model never trains on later rows). With groups,
+  a group is one time step and is never split. Works with every search strategy; new
+  `ValidationType.time_series_split`, and `validation = "time_series_split"` in the CLI config.
+  Halving rounds always keep enough rows (groups) for the splits and the gap; a `min_rows` too small for
+  them is refused before training.
+- `set(..., time=)`: a column name or one value per row; rows (with target and groups) are sorted by it,
+  and `run.time` returns it. `time_series_split()` warns when a date column is out of order (without
+  `time=`) or when rows share a time without groups. The date-column warning of `set()` now points to
+  `time=` and `time_series_split()` instead of `k_folds(shuffle=False)`.
+- `time_series_split(..., holdout=)`: the newest rows (int) or share (float) are kept out of every split;
+  `score_holdout(results=None, criteria=None)` fits configurations on the rows before them and scores them
+  there, with the new `ValidationType.holdout`.
+- `time_series_split` for classification refuses a split that trains on a single class before training,
+  and warns when a split tests a class it never trained on.
+- Time series results record `train_sizes`; `fold_metrics()` gets a `train_rows` column, and the new
+  `metric_trend()` gives each metric's slope from the oldest split to the newest (drift). Reports show both.
+- `feature_selection(..., oldest=)`: hold out the oldest 10% of rows (groups) instead of a random 10%;
+  the default with `set(time=)`.
 - Optional groups: `set(..., groups=...)` (a NumPy array or Series, one value per row) keeps every group on one
   side of each split - `k_folds` uses `StratifiedGroupKFold` (classification, falling back to `GroupKFold`)
   or `GroupKFold` (regression); `train_test_split`, halving rounds and `feature_selection` pick whole groups;

@@ -147,13 +147,18 @@ class KFoldsTrainData(TrainData):
     # folds. None -> the worker builds a KFold itself (direct calls, older code).
     folds: SharedMemory = None
     validation: ValidationType = None
+    # time series split: `folds` holds the time position of every row (-1 = not used) and row k
+    # is (train_start, train_stop, test_start, test_stop) of split k, in time positions
+    time_splits: np.ndarray = None
 
     @staticmethod
     def set_from_train_data(train_data: TrainData, number_of_folds: int, shuffle: bool,
                             random_state: int, folds: SharedMemory = None,
-                            validation: ValidationType = None) -> KFoldsTrainData:
+                            validation: ValidationType = None,
+                            time_splits: np.ndarray = None) -> KFoldsTrainData:
         return KFoldsTrainData(**dict(train_data), number_of_folds=number_of_folds, shuffle=shuffle,
-                               random_state=random_state, folds=folds, validation=validation)
+                               random_state=random_state, folds=folds, validation=validation,
+                               time_splits=time_splits)
 
     def cost(self) -> float:
         return TrainData.cost(self) * max(1, self.number_of_folds)

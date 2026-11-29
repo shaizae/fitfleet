@@ -14,14 +14,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from pandas import DataFrame, Series
-from sklearn.base import BaseEstimator
-from sklearn.model_selection import GroupShuffleSplit, train_test_split as sk_train_test_split
+from sklearn.base import BaseEstimator, clone
+from sklearn.model_selection import GroupShuffleSplit, TimeSeriesSplit, train_test_split as sk_train_test_split
 from tqdm import tqdm
 
 from fitfleet.encoding import ENCODING_PARAM, ENCODINGS, MAX_ONEHOT
 from fitfleet.features import Features
 from fitfleet.schema import ColumnSchema, id_like_columns, to_pandas
-from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features,
+from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features, rank,
                             successive_halving)
 from fitfleet.target import Target
 from fitfleet.tracking import TrackedTask, current_stage, execution, stage, tracked
@@ -103,6 +103,9 @@ class BaseML(ABC):
         self._train_index = None  # rows used for training by the last train_test_split
         self._groups = None  # group code (0..n_groups-1) of every row, or None (no groups given to set())
         self._group_labels = None  # the group of every row as set() got it, or None
+        self._time = None  # set(time=...): the time of every row (rows are sorted by it), or None
+        self._unsorted_dates: list[str] = []  # date columns whose values are not in row order
+        self._holdout = None  # (train rows, hold-out rows) of the last time_series_split(holdout=)
         self._results = None
         self._run_id = None
         self._pool = None
@@ -119,7 +122,8 @@ class BaseML(ABC):
     def set(self, features: DataFrame, target: np.ndarray | Series, models: list[BaseEstimator], *,
             categorical: list[str] | None = None, numeric: list[str] | None = None,
             ordinal: dict[str, list] | None = None, datetime: list[str] | None = None,
-            text: list[str] | None = None, drop_ids: bool = True, groups: np.ndarray | Series | None = None):
+            text: list[str] | None = None, drop_ids: bool = True, groups: np.ndarray | Series | None = None,
+            time: str | np.ndarray | Series | None = None):
         """The data and the models to try.
 
         `features` may mix numeric, boolean, categorical (text / pandas category), ordinal and
@@ -136,7 +140,13 @@ class BaseML(ABC):
         a group is never split between training and testing: k_folds uses StratifiedGroupKFold
         (classification) / GroupKFold (regression), train_test_split, halving rounds and
         feature_selection pick whole groups, and leave_one_group_out() is available.
-        None (the default) = every row stands alone, as before."""
+        None (the default) = every row stands alone, as before.
+
+        time: optional. When each row happened, for time_series_split(): the name of a column of
+        `features` (it stays a feature) or one value per row (dates, timestamps or numbers). The
+        rows (with their target and groups) are sorted by it, oldest first, so the time order
+        doesn't depend on the order the rows came in. feature_selection() then holds out the
+        oldest rows instead of random ones."""
         features, target = to_pandas(features), to_pandas(target)
         if isinstance(target, Series):
             target = target.to_numpy(copy=True)
@@ -146,6 +156,16 @@ class BaseML(ABC):
             if not isinstance(groups, (np.ndarray, Series)):
                 raise TypeError(f"groups must be a numpy array or a Series, not {type(groups).__name__}")
             group_values = np.asarray(groups)
+        self._time, self._holdout, self._unsorted_dates = None, None, []
+        if time is not None:
+            times = self._time_values(time, features, len(target))
+            order = np.argsort(times, kind="stable")  # equal times keep their order
+            if (order != np.arange(len(order))).any():
+                features = features.iloc[order].reset_index(drop=True) if isinstance(features, DataFrame)                     else np.asarray(features)[order]
+                target = np.asarray(target)[order]
+                if group_values is not None:
+                    group_values = group_values[order]
+            self._time = times[order]
         self._groups = self._group_codes(group_values, len(target))
         self._group_labels = None if self._groups is None else np.asarray(group_values).copy()
 
@@ -160,11 +180,13 @@ class BaseML(ABC):
                 features = features.drop(columns=ids)
             schema = ColumnSchema.infer(features, categorical, numeric, ordinal, datetime, text,
                                         random_state=self.random_state)
-            if schema.datetime_index:
-                warnings.warn(f"date columns {[schema.columns[i] for i in schema.datetime_index]}: when rows are "
-                              f"ordered in time, shuffled folds let models learn from the future and scores come "
-                              f"out optimistic - consider sorting the rows by date and using "
-                              f"k_folds(shuffle=False), which tests on contiguous blocks of time", stacklevel=2)
+            dates = [schema.columns[i] for i in schema.datetime_index]
+            if dates and time is None:
+                self._unsorted_dates = [c for c in dates if not self._in_time_order(features[c])]
+                warnings.warn(f"date columns {dates}: when rows are ordered in time, shuffled folds let models "
+                              f"learn from the future and scores come out optimistic - consider "
+                              f"set(..., time={str(dates[0])!r}) and time_series_split(), which trains only on "
+                              f"rows before the ones it tests", stacklevel=2)
         self.features = Features()
         self.features.load_new_data(features, schema)
 
@@ -191,6 +213,48 @@ class BaseML(ABC):
             raise ValueError("groups needs at least 2 different groups")
         return codes.astype(np.int64)
 
+    @staticmethod
+    def _time_values(time, features, n_rows: int) -> np.ndarray:
+        """set(time=...) as one sortable value per row: a column name of `features`, or values."""
+        if isinstance(time, str):
+            if not isinstance(features, DataFrame) or time not in features.columns:
+                raise ValueError(f"time={time!r} is not a column of features")
+            values = features[time]
+        else:
+            values = to_pandas(time)
+            if not isinstance(values, (np.ndarray, Series)):
+                raise TypeError(f"time must be a column name, a numpy array or a Series, not {type(values).__name__}")
+            values = np.asarray(values)
+            if values.ndim != 1 or len(values) != n_rows:
+                raise ValueError(f"time must have one value per row ({n_rows}), not shape {values.shape}")
+            values = Series(values)
+        if values.dtype == object or pd.api.types.is_string_dtype(values):
+            try:  # dates as text sort as dates, not as text ("2/1" after "10/1")
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    values = pd.to_datetime(values, format="mixed")
+            except (ValueError, TypeError):
+                pass
+        if values.isna().any():
+            raise ValueError("time has missing values: every row needs a time")
+        return values.to_numpy()
+
+    @staticmethod
+    def _in_time_order(column: Series) -> bool:
+        """Whether a date column's values (missing ones left out) never go back in time."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                dates = pd.to_datetime(column, errors="coerce", format="mixed")
+            except (ValueError, TypeError):
+                return True  # can't tell
+        return bool(dates.dropna().is_monotonic_increasing)
+
+    @property
+    def time(self) -> np.ndarray | None:
+        """The time of every row from set(time=...) (rows are sorted by it), or None. A copy."""
+        return None if self._time is None else self._time.copy()
+
     @property
     def groups(self) -> np.ndarray | None:
         """The group of every row, as set() got it (labels, not codes), or None when set() got
@@ -213,7 +277,7 @@ class BaseML(ABC):
         target_query: a SELECT returning exactly one column: the target, for the same rows in the
         same order as features_query (give both the same ORDER BY).
         params: optional query parameters, passed with both queries (e.g. %(name)s placeholders).
-        Other keyword arguments (categorical, numeric, ordinal, datetime, text, drop_ids, groups) go to
+        Other keyword arguments (categorical, numeric, ordinal, datetime, text, drop_ids, groups, time) go to
         set()."""
         features, target = read_postgres(connection, features_query, target_query, params)
         if features.shape[1] == 0 or len(features) == 0:
@@ -340,6 +404,7 @@ class BaseML(ABC):
 
     # ------------------------------------------------------------------ data
     def _start_run(self) -> str:
+        self._holdout = None  # time_series_split sets it again after this
         self._run_id = uuid.uuid4().hex[:12]
         return self._run_id
 
@@ -434,17 +499,18 @@ class BaseML(ABC):
             picked, _ = sk_train_test_split(rows, train_size=n, random_state=seed)
         return np.sort(picked)
 
-    def _execute(self, evaluate, rows: np.ndarray, n_splits: int) -> list:
+    def _execute(self, evaluate, rows: np.ndarray, n_splits: int, min_steps: int | None = None) -> list:
         """Run the configured search. evaluate(candidates, rows, desc) trains one batch;
-        `rows` are the rows a halving round may subsample from."""
+        `rows` are the rows a halving round may subsample from. min_steps: the fewest rows
+        (groups, with groups) every halving round must keep - a time series split needs some."""
         strategy = (f"{self._feature_search.direction} feature selection" if self._feature_search is not None
                     else f"{self._search.strategy} search")
         with stage(f"Search ({strategy})", operation=f"choose and train configurations: {strategy}") as s:
-            results = self._execute_search(evaluate, rows, n_splits)
+            results = self._execute_search(evaluate, rows, n_splits, min_steps)
             s.annotate(configurations_trained=len(results), rounds=len(self.search_log) or 1)
             return results
 
-    def _execute_search(self, evaluate, rows: np.ndarray, n_splits: int) -> list:
+    def _execute_search(self, evaluate, rows: np.ndarray, n_splits: int, min_steps: int | None = None) -> list:
         self.search_log = []
         settings, criteria = self._search, self._criteria()
         n_columns = self.features.n_selectable
@@ -462,8 +528,14 @@ class BaseML(ABC):
             candidates = space.all()
         if settings.strategy != "halving":
             return evaluate(candidates, None, "training")
-        min_rows = min(settings.min_rows or self._default_min_rows(n_splits), len(rows))
-        return successive_halving(evaluate, candidates, lambda n: self._subsample(rows, n, rng, n_splits), len(rows),
+        min_rows = settings.min_rows or self._default_min_rows(n_splits)
+        min_groups = n_splits
+        if min_steps is not None:
+            min_groups = max(min_groups, min_steps)
+            if self._groups is None:
+                min_rows = max(min_rows, min_steps)
+        min_rows = min(min_rows, len(rows))
+        return successive_halving(evaluate, candidates, lambda n: self._subsample(rows, n, rng, min_groups), len(rows),
                                   min_rows, settings.factor, criteria, n_columns, self.search_log)
 
     def _evaluate_batch(self, func, tasks: list, desc: str) -> list:
@@ -517,6 +589,29 @@ class BaseML(ABC):
         for fold, (_, test) in enumerate(splitter.split(np.zeros(n), y, groups)):
             ids[test] = fold
         return ids
+
+    @staticmethod
+    def _time_series_folds(n_rows: int, n_splits: int, gap: int, test_size: int | None,
+                           max_train_size: int | None, groups: np.ndarray = None):
+        """(time position of every row, splits) for a time series split. Without groups the position
+        is the row's index; with groups it is the group's order of first appearance, so a group
+        (e.g. one day) is never split. splits[k] = (train_start, train_stop, test_start, test_stop)
+        of split k in positions, from scikit-learn's TimeSeriesSplit."""
+        positions = np.arange(n_rows) if groups is None else pd.factorize(np.asarray(groups))[0]
+        n_positions = int(positions.max()) + 1
+        splitter = TimeSeriesSplit(n_splits=n_splits, gap=gap, test_size=test_size, max_train_size=max_train_size)
+        splits = [(train[0], train[-1] + 1, test[0], test[-1] + 1)
+                  for train, test in splitter.split(np.zeros(n_positions))]
+        return positions.astype(np.int64), np.array(splits, dtype=np.int64)
+
+    @staticmethod
+    def _time_series_min_steps(n_splits: int, gap: int, test_size: int | None) -> int:
+        """Fewest time steps (rows, or groups with groups) TimeSeriesSplit can split: every split
+        needs at least one training step before its gap and test block."""
+        n = n_splits + 1
+        while n - gap - n_splits * (test_size or n // (n_splits + 1)) <= 0:
+            n += 1
+        return n
 
     # ------------------------------------------------------------------ runs
     @_tracked_run("train_test_split", "train and score every configuration on one train / test split")
@@ -599,26 +694,227 @@ class BaseML(ABC):
             raise ValueError("leave_one_group_out needs groups: pass groups= to set()")
         return self.k_folds(n_splits=self.n_groups, shuffle=False)
 
+    @_tracked_run("time_series_split", "train and score every configuration on time-ordered splits")
+    @cleanup_shared_memory
+    def time_series_split(self, n_splits: int = 5, *, gap: int = 0, test_size: int | None = None,
+                          max_train_size: int | None = None, holdout: int | float = 0):
+        """Walk-forward validation (scikit-learn's TimeSeriesSplit): the rows must be in time order
+        (set(..., time=) sorts them). Split k trains on everything before its test block and tests
+        on the next block, so a model never sees the future. The first block is only trained on.
+
+        gap: rows left out between the training rows and the test block of each split.
+        test_size: rows in each test block (default: n_rows // (n_splits + 1)).
+        max_train_size: train on at most this many of the latest rows (default: all earlier rows).
+        holdout: the newest rows (an int) or share of the rows (a float below 1) kept out of every
+        split; after the run, score_holdout() fits configurations on the rows before them (minus
+        `gap`) and scores them there once - a last check on data no choice was made with.
+        With groups in set(), a group is one time step (e.g. a day or a week): groups are ordered
+        by first appearance, never split, and gap / test_size / max_train_size / holdout count groups.
+
+        For classification every split's training rows must hold at least two classes; a class a
+        split tests but never trained on gives a warning. Result.fold_metrics() scores each split,
+        oldest first, and also gives its training rows."""
+        if n_splits <= 1:
+            raise ValueError("n_splits must be greater than 1")
+        if gap < 0:
+            raise ValueError("gap must be 0 or more")
+        if test_size is not None and self._search.strategy == "halving" and self._feature_search is None:
+            raise ValueError("halving search trains on fewer rows each round: leave test_size at None")
+        groups = self._groups
+        n_rows = len(self.targets.data)
+        self._warn_time_order()
+        steps = np.arange(n_rows) if groups is None else pd.factorize(groups)[0]  # time step of every row
+        n_steps = int(steps.max()) + 1
+        n_holdout = self._holdout_steps(holdout, n_steps)
+        first_holdout = n_steps - n_holdout
+        cv_rows = np.flatnonzero(steps < first_holdout)
+        if n_holdout and not (steps < first_holdout - gap).any():
+            raise ValueError(f"gap={gap} leaves no rows to train on before the hold-out")
+        # checked before training starts: TimeSeriesSplit raises when the splits don't fit
+        positions, splits = self._time_series_folds(len(cv_rows), n_splits, gap, test_size, max_train_size,
+                                                    None if groups is None else groups[cv_rows])
+        self._check_time_series_classes(cv_rows, positions, splits)
+        min_steps = self._time_series_min_steps(n_splits, gap, test_size)
+        min_rows = self._search.min_rows
+        if (self._search.strategy == "halving" and self._feature_search is None and groups is None
+                and min_rows is not None and min_rows < min_steps):
+            raise ValueError(f"halving min_rows={min_rows} is too few for {n_splits} time series splits with "
+                             f"gap={gap}: use min_rows >= {min_steps}")
+        self._start_run()
+        self._holdout = None
+        if n_holdout:
+            self._holdout = (np.flatnonzero(steps < first_holdout - gap), np.flatnonzero(steps >= first_holdout))
+        X, y = self._share_data()
+        preprocessing = self.features.preprocessing
+        round_number = count(1)
+
+        def share_folds(rows, name):
+            positions = np.full(len(y.array), -1, dtype=np.int64)  # -1 = row not used
+            positions[rows], splits = self._time_series_folds(len(rows), n_splits, gap, test_size, max_train_size,
+                                                              None if groups is None else groups[rows])
+            return self._share(positions, name), splits
+
+        with stage("Compute folds", operation=f"order rows in time and make {n_splits} walk-forward splits",
+                   n_splits=n_splits, holdout_rows=n_rows - len(cv_rows)):
+            folds, time_splits = share_folds(cv_rows, "folds")
+
+        def evaluate(candidates, rows, desc):
+            round_folds, round_splits = folds, time_splits
+            if rows is not None:  # halving round: the subsample, still in time order
+                round_folds, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
+            tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
+                                                         number_of_folds=n_splits, shuffle=False,
+                                                         random_state=None, folds=round_folds,
+                                                         validation=ValidationType.time_series_split,
+                                                         time_splits=round_splits)
+                     for i, c in enumerate(candidates)]
+            return self._evaluate_batch(train_k_folds_mc, tasks, desc)
+
+        self._results = self._execute(evaluate, cv_rows, n_splits, min_steps)
+        self._training_finished()
+        return self._results
+
+    def _warn_time_order(self):
+        """time_series_split() on rows that may not be in time order: warn (set(time=) sorts them)."""
+        if self._time is not None:
+            if self._groups is None and len(np.unique(self._time)) < len(self._time):
+                warnings.warn("several rows share a time: rows of the same time can land on both sides of a "
+                              "split - pass groups=<the time> to set() to keep each time step together",
+                              stacklevel=4)
+        elif self._unsorted_dates:
+            column = self._unsorted_dates[0]
+            warnings.warn(f"date column {column!r} goes back in time from one row to the next: "
+                          f"time_series_split() needs rows in time order - use set(..., time={column!r}), "
+                          f"which sorts them", stacklevel=4)
+
+    @staticmethod
+    def _holdout_steps(holdout, n_steps: int) -> int:
+        """time_series_split(holdout=) as a number of time steps (rows, or groups)."""
+        if isinstance(holdout, bool) or not isinstance(holdout, (int, float, np.integer, np.floating)):
+            raise TypeError("holdout must be a number of rows (an int) or a share of the rows (a float below 1)")
+        if isinstance(holdout, (float, np.floating)):
+            if not 0 <= holdout < 1:
+                raise ValueError("holdout as a share of the rows (a float) must be at least 0 and below 1")
+            holdout = max(1, int(round(holdout * n_steps))) if holdout else 0
+        holdout = int(holdout)
+        if holdout < 0 or holdout >= n_steps:
+            raise ValueError(f"holdout must be 0 or more and less than the {n_steps} time steps, not {holdout}")
+        return holdout
+
+    def _check_time_series_classes(self, rows: np.ndarray, positions: np.ndarray, splits: np.ndarray):
+        """Classification: every split must train on two classes or more; warn when a split tests a
+        class it never trained on (common at the start of a time series)."""
+        y = self._stratify_labels(self.targets.data)
+        if y is None:
+            return
+        y = np.asarray(y)[rows]
+        classes = self.targets.classes
+
+        def name(c):
+            label = classes[c] if classes is not None else c
+            return label.item() if isinstance(label, np.generic) else label  # 0.0, not np.float64(0.0)
+
+        unseen = []
+        for k, (train_start, train_stop, test_start, test_stop) in enumerate(splits, start=1):
+            trained = np.unique(y[(positions >= train_start) & (positions < train_stop)])
+            if len(trained) < 2:
+                raise ValueError(f"time series split {k} trains only on class {name(trained[0])!r}: a model can't "
+                                 f"learn from one class - use fewer splits or a smaller test_size, so the "
+                                 f"first training block is bigger")
+            tested = np.unique(y[(positions >= test_start) & (positions < test_stop)])
+            missing = np.setdiff1d(tested, trained)
+            if len(missing):
+                unseen.append(f"split {k}: {[name(c) for c in missing]}")
+        if unseen:
+            warnings.warn(f"some splits test classes their training rows don't have, so those rows can't be "
+                          f"predicted right ({'; '.join(unseen)}) - fewer splits make the training blocks bigger",
+                          stacklevel=4)
+
+    def score_holdout(self, results=None, criteria=None) -> list:
+        """Score configurations on the hold-out of the last time_series_split(holdout=...).
+
+        Each configuration is fit on every row before the hold-out (minus the run's gap) and
+        scored once on the hold-out rows. results: the results to score (default: the best one of
+        the last run, by criteria - default the search() metric). Returns new results with
+        validation "holdout", whose models are already fitted (on the rows before the hold-out)."""
+        if self._holdout is None:
+            raise ValueError("no hold-out: run time_series_split(..., holdout=n) first")
+        if results is None:
+            if not self._results:
+                raise ValueError("no results yet: run time_series_split(..., holdout=n) first")
+            if criteria is not None and self.criteria_type is not None and not in_enum(self.criteria_type, criteria):
+                raise ValueError(f"criteria must be one of {list(self.criteria_type)}")
+            criteria = self._criteria() if criteria is None else self.criteria_type(criteria)
+            results = rank(self._results, criteria, self.features.n_selectable)[:1]
+        train, test = self._holdout
+        X, y = self._training_features(), self.targets.data
+        preprocessing = self.features.preprocessing
+        n_columns = self.features.n_selectable
+        schema = self.features.schema if self.features.mixed else None
+        columns_in = list(self.features.columns) if self.features.columns is not None else None
+        classes = np.unique(y) if self._stratify_labels(y) is not None else None
+        scored = []
+        with stage("Score hold-out", operation=f"fit {len(results)} configuration(s) on the rows before the "
+                                                f"hold-out and score them on its {len(test)} rows"):
+            for result in results:
+                columns = result.features_index
+                if columns is not None and list(columns) == list(range(n_columns)):
+                    columns = None
+                encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
+                model = clone(_unfitted_model(result.model), safe=False)
+                estimator = build_estimator(clone(model, safe=False), preprocessing, columns, schema, encoding,
+                                            encoder_options=self._encoder_options())
+                estimator.fit(X[train], y[train])
+                pred, proba = estimator.predict(X[test]), None
+                if classes is not None and hasattr(estimator, "predict_proba"):
+                    proba = np.zeros((len(test), len(classes)))
+                    proba[:, np.searchsorted(classes, estimator.classes_)] = estimator.predict_proba(X[test])
+                out = self.results_type(model)
+                out.evaluate(y[test], pred, proba)
+                out.validation = ValidationType.holdout
+                out.features_index = result.features_index
+                out.candidate_id = result.candidate_id
+                out.categorical_encoding = getattr(result, "categorical_encoding", None)
+                out.feature_columns, out.schema, out.class_names = columns_in, schema, self.targets.classes
+                out._execution = self._execution
+                out.model = estimator
+                scored.append(out)
+        return scored
+
     # ------------------------------------------------------------------ features
     @tracked("Feature selection", operation="choose feature subsets with a SelectKBest score function")
-    def feature_selection(self, algorithm, number_of_features: list[int]):
+    def feature_selection(self, algorithm, number_of_features: list[int], *, oldest: bool | None = None):
         """Choose feature subsets with a SelectKBest score function (chi2, f_classif,
         f_regression, ...). 10% of the rows (with groups: of the groups) are used for the selection
-        and then removed, so they never take part in training or testing."""
+        and then removed, so they never take part in training or testing.
+
+        oldest: hold out the oldest 10% (the first rows / groups) instead of a random 10%, so the
+        rows left for time_series_split() stay one unbroken stretch of time. Default: True when
+        set() got time=, otherwise False."""
         rows = np.arange(len(self.targets.data))
+        oldest = self._time is not None if oldest is None else oldest
         if self._groups is not None:
             if self.n_groups < 3:
                 raise ValueError("feature_selection with groups needs at least 3 groups")
-            splitter = GroupShuffleSplit(n_splits=1, test_size=0.1, random_state=self.random_state)
-            _, held_out = next(splitter.split(rows, groups=self._groups))
+            if oldest:  # the first 10% of the groups in time order (order of first appearance)
+                steps = pd.factorize(self._groups)[0]
+                held_out = np.flatnonzero(steps < max(1, int(round(0.1 * (steps.max() + 1)))))
+            else:
+                splitter = GroupShuffleSplit(n_splits=1, test_size=0.1, random_state=self.random_state)
+                _, held_out = next(splitter.split(rows, groups=self._groups))
+        elif oldest:
+            held_out = rows[:max(1, int(round(0.1 * len(rows))))]
         else:
             _, held_out = sk_train_test_split(rows, test_size=0.1, random_state=self.random_state)
+        self._holdout = None  # its rows move: a time_series_split hold-out no longer applies
         mixed = self.features.mixed
         if mixed:  # score the original columns; the codes / NaN need preparing first
             algorithm = self._mixed_score_function(algorithm)
             raw = self.features.raw_data[held_out]
         features = self.features.pop_index(held_out)
         target = self.targets.pop_index(held_out)
+        if self._time is not None:
+            self._time = np.delete(self._time, held_out)
         if self._groups is not None:  # one group per remaining row, codes 0..n_groups-1
             self._groups = np.unique(np.delete(self._groups, held_out), return_inverse=True)[1].astype(np.int64)
             self._group_labels = np.delete(self._group_labels, held_out)
@@ -744,7 +1040,7 @@ class BaseML(ABC):
         """Fit the model of each result in this process so it can be saved or used.
 
         Workers return only metrics and predictions. train_test_split results are
-        refitted on the same training rows; k-fold / leave-one-out results on all rows.
+        refitted on the same training rows; k-fold / leave-one-out / time series results on all rows.
         With preprocessing or a feature subset the fitted model is a Pipeline that takes
         raw rows with all columns, so it can be used on new data as is.
         """
@@ -770,6 +1066,16 @@ class BaseML(ABC):
             estimator.fit(X[rows], y[rows])
             result.model = estimator
         return results
+
+
+def _unfitted_model(model):
+    """The configured model of a result: refit() replaces it with a fitted Pipeline whose last step
+    is the model (fitted models are cloned before use, so their fit doesn't matter)."""
+    steps = getattr(model, "steps", None)
+    if (is_fitted(model) and steps and steps[-1][0] == "model"
+            and all(name in ("select", "encode") or name.startswith("pre") for name, _ in steps[:-1])):
+        return steps[-1][1]  # a Pipeline build_estimator made, not one the user passed as a model
+    return model
 
 
 def _play_end_sound(sound: Sound):

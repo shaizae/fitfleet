@@ -108,6 +108,12 @@ def _fold_splits(train_data: KFoldsTrainData):
         return
     folds = train_data.folds.array
     order = np.argsort(folds, kind="stable")
+    if train_data.time_splits is not None:  # folds = time position of every row; train comes before test
+        positions = folds[order]
+        for bounds in train_data.time_splits:
+            train_start, train_stop, test_start, test_stop = np.searchsorted(positions, bounds)
+            yield order[train_start:train_stop], order[test_start:test_stop]
+        return
     # rows with fold id -1 (left out of a halving round) sort first and are skipped
     bounds = np.searchsorted(folds[order], np.arange(train_data.number_of_folds + 1))
     for k in range(train_data.number_of_folds):
@@ -122,9 +128,10 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     predictions are concatenated once and scored together."""
     classes = np.unique(train_data.target.array) if _is_classification(train_data) else None
     y = train_data.target.array
-    preds, truths, probas = [], [], []
+    preds, truths, probas, train_sizes = [], [], [], []
     start = time.perf_counter()
     for train_index, test_index in _fold_splits(train_data):
+        train_sizes.append(len(train_index))
         pred, proba = _fit_predict(train_data, train_index, test_index, classes)
         preds.append(pred)
         truths.append(y[test_index])
@@ -139,6 +146,8 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     # k-th block of fold_sizes[k] rows of the pooled predictions.
     result.fit_time = fit_time
     result.fold_sizes = np.array([len(t) for t in truths], dtype=np.int64)
+    if train_data.time_splits is not None:  # walk-forward: training grows split by split
+        result.train_sizes = np.array(train_sizes, dtype=np.int64)
 
     if train_data.validation is not None:
         result.validation = train_data.validation

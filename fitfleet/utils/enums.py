@@ -20,6 +20,8 @@ class ValidationType(StrEnum):
     train_test_split = "train_test_split"
     k_folds = "k_folds"
     leave_one_out = "leave_one_out"
+    time_series_split = "time_series_split"
+    holdout = "holdout"  # time_series_split(holdout=) scored by score_holdout()
 
 
 class FilteringCriteriaClassification(StrEnum):
