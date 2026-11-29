@@ -136,7 +136,7 @@ def _write_saved(result, train_data: TrainData, save) -> None:
         path, error = safe_call(result.save_model, folder, what=f"saving the model {train_data.save_name}")
         files += [] if path is None else [Path(path)]
         errors += [] if error is None else [f"model: {type(error).__name__}: {error}"]
-    if save.report:
+    if save.report_format is not None:
         paths, error = safe_call(result.save_report, str(folder), save.report_format,
                                  what=f"{save.report_format.label} report of {train_data.save_name}")
         files += [Path(p) for p in paths or []]

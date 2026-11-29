@@ -7,6 +7,11 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## 0.3.0 - unreleased
 
 ### Added
+- Save while training: `train_test_split`, `k_folds`, `leave_one_out` and `leave_one_group_out` take
+  `save=SaveSettings(folder, report_format, model=True)`; each worker writes its configuration's fitted
+  model and report as soon as it is trained. `report_format` is required: a `ReportFormat` (or "pdf" /
+  "html" / "dual"), or `None` for no report. `run.save_folder` is the run's folder, and every result lists
+  `saved_files` / `save_errors`. With halving search only the last round is saved.
 - Optional groups: `set(..., groups=...)` (a NumPy array or Series, one value per row) keeps every group on one
   side of each split - `k_folds` uses `StratifiedGroupKFold` (classification, falling back to `GroupKFold`)
   or `GroupKFold` (regression); `train_test_split`, halving rounds and `feature_selection` pick whole groups;

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -87,15 +88,27 @@ def full_estimator(model, preprocessing: list | None, features_index, n_columns:
 
 @dataclass(frozen=True, slots=True)
 class SaveSettings:
-    """Where workers write each configuration's model and report as soon as it is trained
-    (the save_to= option of BaseML.train_test_split / k_folds)."""
-    folder: str
-    report_format: ReportFormat = ReportFormat.pdf
+    """Save each configuration's model and report from its worker as soon as it is trained:
+    pass one as save= to BaseML.train_test_split / k_folds / leave_one_out / leave_one_group_out.
+
+    folder: where the run's folder is made (folder/<Task>_<validation>_<date>_<run id>/).
+    report_format: ReportFormat.pdf / .html / .dual (or "pdf" / "html" / "dual"), or None to save
+    no report. Required.
+    model: save the fitted model (model_*.joblib, load it with fitfleet.load).
+
+    n_columns, feature_columns and class_names are filled in by the run; leave them out."""
+    folder: str | Path
+    report_format: ReportFormat | str | None
     model: bool = True
-    report: bool = True
     n_columns: int = 0  # selectable columns, see full_estimator
     feature_columns: list | None = None
     class_names: list | None = None
+
+    def __post_init__(self):
+        if self.report_format is not None:
+            object.__setattr__(self, "report_format", ReportFormat.parse(self.report_format))
+        if not self.model and self.report_format is None:
+            raise ValueError("SaveSettings saves nothing: set model=True or a report_format")
 
 
 @dataclass(slots=True)

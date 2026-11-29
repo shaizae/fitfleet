@@ -190,20 +190,24 @@ printed it starts a new page wherever the PDF does. `ReportFormat.dual` draws th
 both files; the strings `"pdf"`, `"html"` and `"dual"` work too. `result.save_results(folder, ReportFormat.dual)`
 saves the model with both reports. `save_report` returns the paths it wrote, PDF first.
 
-**Save while training.** Pass `save_to=` to `train_test_split`, `k_folds`, `leave_one_out` or
+**Save while training.** Pass `save=SaveSettings(...)` to `train_test_split`, `k_folds`, `leave_one_out` or
 `leave_one_group_out` and each worker saves its configuration's fitted model and report the moment that
 configuration finishes, so you can open the first results while the rest are still training:
 
 ```python
-results = run.k_folds(5, save_to="out")                       # model + PDF report per configuration
-results = run.train_test_split(0.8, save_to="out", report_format="html", save_reports=False)
+from fitfleet import ReportFormat, SaveSettings
+
+results = run.k_folds(5, save=SaveSettings("out", ReportFormat.pdf))         # model + PDF report per configuration
+results = run.train_test_split(0.8, save=SaveSettings("out", None))          # models only, no report
+results = run.k_folds(5, save=SaveSettings("out", ReportFormat.html, model=False))  # HTML reports only
 run.save_folder            # out/Classification_k_folds_<date>_<run id>/0001_SVC/, 0002_.../
 results[0].saved_files     # the files written for this configuration (save_errors: what failed)
 ```
 
 The saved model is the one `refit()` would give (k-fold: fitted on all rows), loadable with
 `fitfleet.load`. Saving costs time: one extra fit per configuration for k-fold runs, plus the plots of
-every report (`save_reports=False` skips them). With halving search only the last round is saved. A failed
+every report (`report_format=None` skips them). `report_format` is required: a `ReportFormat`
+(or `"pdf"` / `"html"` / `"dual"`), or `None` for no report. With halving search only the last round is saved. A failed
 save is logged and never stops the run.
 
 **Plotting can never stop an experiment.** Each plot is drawn in its own error boundary
