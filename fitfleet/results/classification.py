@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
-from sklearn.metrics import accuracy_score, precision_score, f1_score, recall_score, classification_report
+from sklearn.metrics import classification_report
 from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
 from sklearn.metrics import roc_curve, auc
 from sklearn.preprocessing import label_binarize
 from sklearn.utils.multiclass import unique_labels
 
+from fitfleet.metrics import Metric
 from fitfleet.results.base import BaseResults
+from fitfleet.utils.enums import FilteringCriteriaClassification
 
 if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
@@ -77,31 +80,9 @@ class ClassificationResults(BaseResults):
         return None
 
     def _extra_metric_functions(self):
-        """Imbalance-robust and chance-corrected scores; probability scores when predict_proba exists."""
-        from sklearn.metrics import (average_precision_score, balanced_accuracy_score, brier_score_loss,
-                                     cohen_kappa_score, log_loss, matthews_corrcoef, roc_auc_score)
-        y, p = self._target_test, self._pred_test
-        macro = {"average": "macro", "zero_division": 0}
-        out = [("balanced_accuracy", lambda: balanced_accuracy_score(y, p)),
-               ("macro_precision", lambda: precision_score(y, p, **macro)),
-               ("macro_recall", lambda: recall_score(y, p, **macro)),
-               ("macro_f1", lambda: f1_score(y, p, **macro)),
-               ("mcc", lambda: matthews_corrcoef(y, p)),
-               ("cohen_kappa", lambda: cohen_kappa_score(y, p))]
-        classes = self._proba_classes()
-        if classes is None:
-            return out
-        proba = np.asarray(self._predict_score, dtype=float)
-        if len(classes) == 2:
-            positive, score = np.asarray(y) == classes[1], proba[:, 1]
-            out += [("roc_auc", lambda: roc_auc_score(positive, score)),
-                    ("average_precision", lambda: average_precision_score(positive, score)),
-                    ("brier", lambda: brier_score_loss(positive, score))]
-        else:
-            out.append(("roc_auc_ovr", lambda: roc_auc_score(y, proba, multi_class="ovr", average="macro",
-                                                             labels=classes)))
-        out.append(("log_loss", lambda: log_loss(y, proba, labels=classes)))
-        return out
+        """Every other built-in classification metric (fitfleet.metrics); those that don't apply are left out."""
+        return [(c.value, partial(Metric(c).of, self)) for c in FilteringCriteriaClassification
+                if c.value not in self.metrics]
 
     def predict(self) -> None:
         """Predict features_test (with probabilities when the model has predict_proba), then evaluate()."""
@@ -114,10 +95,11 @@ class ClassificationResults(BaseResults):
         self._target_test = y_true
         self._pred_test = y_pred
         self._predict_score = proba
-        self._accuracy = accuracy_score(y_true, y_pred)
-        self._precision = precision_score(y_true, y_pred, average="weighted", zero_division=0)
-        self._recall = recall_score(y_true, y_pred, average="weighted", zero_division=0)
-        self._f1 = f1_score(y_true, y_pred, average="weighted", zero_division=0)
+        c = FilteringCriteriaClassification
+        self._accuracy = Metric(c.accuracy).compute(y_true, y_pred)
+        self._precision = Metric(c.precision).compute(y_true, y_pred)
+        self._recall = Metric(c.recall).compute(y_true, y_pred)
+        self._f1 = Metric(c.f1).compute(y_true, y_pred)
         self._features_test = None
 
     def plot_confusion_matrix(self, labels: np.ndarray | list | None = None,

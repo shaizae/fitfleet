@@ -45,7 +45,7 @@ class SkipVisualization(Exception):
     """Raised by a plot whose data does not support it; the message is the reason."""
 
 
-@dataclass
+@dataclass(slots=True)
 class Rendered:
     """What a plot's render function returns.
 
@@ -60,7 +60,7 @@ class Rendered:
     note: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class VisualizationResult:
     """The standardized record of one visualization, whatever its outcome."""
     key: str
@@ -84,7 +84,7 @@ class VisualizationResult:
         return self.status is VizStatus.SUCCESS
 
 
-@dataclass
+@dataclass(slots=True)
 class Visualization:
     """A registered plot type.
 
@@ -131,7 +131,7 @@ def registry() -> list[Visualization]:
     return list(_REGISTRY)
 
 
-@dataclass
+@dataclass(slots=True)
 class VisualizationReport:
     """Status tracker: every visualization attempted for one report."""
     results: list[VisualizationResult] = field(default_factory=list)

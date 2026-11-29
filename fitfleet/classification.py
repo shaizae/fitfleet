@@ -10,9 +10,12 @@ from fitfleet.utils import FilteringCriteriaClassification
 
 class Classification(BaseML):
     results_type = ClassificationResults
-    criteria_type = FilteringCriteriaClassification
     default_criteria = FilteringCriteriaClassification.accuracy
     _encode_target = True
+
+    @property
+    def _task_name(self) -> str:
+        return "classification"
 
     def _stratify_labels(self, y: np.ndarray):
         return y

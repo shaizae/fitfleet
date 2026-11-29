@@ -7,6 +7,19 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## 0.4.0 - unreleased
 
 ### Added
+- Rank and filter by any metric: `FilteringCriteriaClassification` now lists all 15 classification metrics
+  fitfleet computes (adds `balanced_accuracy`, `macro_precision`, `macro_recall`, `macro_f1`, `mcc`,
+  `cohen_kappa`, `roc_auc`, `average_precision`, `brier`, `roc_auc_ovr`, `log_loss`) and
+  `FilteringCriteriaRegression` all 8 (adds `explained_variance`, `median_ae`, `max_error`, `mape`).
+  `filter_by()`, `experiment_report()`, `search(select_by=)` and `score_holdout(criteria=)` take any member, its
+  name, or a `fitfleet.Metric`. Computed from the stored out-of-sample predictions (no retraining); a result
+  the metric can't be computed for ranks last. The leaderboard gets a column for a ranking metric outside the
+  main four.
+- `fitfleet.Metric`: `Metric(member)` knows how to compute every built-in metric and its direction;
+  `Metric(name, function, maximize=True)` with `function(y_true, y_pred, proba)` is your own. The results'
+  metrics, extra metrics and plots are all computed through it (new module `fitfleet.metrics`).
+- `filter_by(criteria=None, top=, at_least=, at_most=, refit=True)`: the `top` best, results within bounds,
+  or (as before) the best result and its ties; `criteria` defaults to the search metric.
 - `time_series_split(n_splits, gap=, test_size=, max_train_size=)`: walk-forward validation with
   scikit-learn's `TimeSeriesSplit` (rows in time order; a model never trains on later rows). With groups,
   a group is one time step and is never split. Works with every search strategy; new

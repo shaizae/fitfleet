@@ -22,6 +22,7 @@ from tqdm import tqdm
 
 from fitfleet.encoding import ENCODING_PARAM, ENCODINGS, MAX_ONEHOT
 from fitfleet.features import Features
+from fitfleet.metrics import Metric, resolve as resolve_metric
 from fitfleet.schema import ColumnSchema, id_like_columns, to_pandas
 from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features, rank,
                             successive_halving)
@@ -29,7 +30,7 @@ from fitfleet.target import Target
 from fitfleet.tracking import TrackedTask, current_stage, execution, stage, tracked
 from fitfleet.workers import init_worker, train_k_folds_mc, train_test_split_mc, select_k_best_many
 from fitfleet.train_data import TrainData, KFoldsTrainData, SaveSettings, full_estimator
-from fitfleet.utils import ReportFormat, Sound, ValidationType, in_enum, is_fitted, create_shared_memory, cleanup_shared_memory, run_block_name, \
+from fitfleet.utils import ReportFormat, Sound, ValidationType, is_fitted, create_shared_memory, cleanup_shared_memory, run_block_name, \
     SharedMemory
 from fitfleet.utils.feature_selection import brute_force, fill_missing, select_k_best_columns
 from fitfleet.utils.postgres import read_postgres
@@ -87,7 +88,6 @@ class BaseML(ABC):
 
     # set by subclasses
     results_type = None
-    criteria_type = None
     default_criteria = None  # metric search() compares candidates with unless told otherwise
     _encode_target = True
 
@@ -122,7 +122,7 @@ class BaseML(ABC):
         self.save_folder: Path | None = None  # where the last run's save= files went
 
     # ------------------------------------------------------------------ setup
-    def set(self, features: DataFrame, target: np.ndarray | Series, models: list[BaseEstimator], *,
+    def set(self, features: DataFrame, target: np.ndarray | Series, models: list[BaseEstimator],
             categorical: list[str] | None = None, numeric: list[str] | None = None,
             ordinal: dict[str, list] | None = None, datetime: list[str] | None = None,
             text: list[str] | None = None, drop_ids: bool = True, groups: np.ndarray | Series | None = None,
@@ -270,7 +270,7 @@ class BaseML(ABC):
         return None if self._groups is None else int(self._groups.max()) + 1
 
     def postgres_set(self, connection: str | dict, features_query: str, target_query: str,
-                     models: list[BaseEstimator], *, params: Any = None, **set_kwargs):
+                     models: list[BaseEstimator], params: Any = None, **set_kwargs):
         """Like set(), but the features and the target are read from PostgreSQL (needs psycopg:
         pip install fitfleet[postgres]).
 
@@ -307,7 +307,7 @@ class BaseML(ABC):
             raise ValueError(f"{ENCODING_PARAM} values must be in {list(ENCODINGS)}, not {bad}")
         self._hyper_parameter = hyper_parameter
 
-    def search(self, strategy: str = "grid", *, n_iter: int | None = None, factor: float = 3,
+    def search(self, strategy: str = "grid", n_iter: int | None = None, factor: float = 3,
                min_rows: int | None = None, select_by=None):
         """How the next k_folds / train_test_split chooses what to train.
 
@@ -316,11 +316,10 @@ class BaseML(ABC):
         halving successive halving: all combinations (or a random n_iter of them) on a
                 small share of the rows, the best 1/factor on factor x more rows, ...,
                 the last round on all rows. min_rows = rows in the first round.
-        select_by is the metric that decides who goes on (default accuracy / r2).
+        select_by is the metric that decides who goes on (default accuracy / r2): a
+        FilteringCriteria member, its name ("roc_auc", "mcc", ...) or a Metric - see fitfleet.metrics.
         """
-        criteria = select_by if select_by is not None else self.default_criteria
-        if self.criteria_type is not None and not in_enum(self.criteria_type, criteria):
-            raise ValueError(f"select_by must be one of {list(self.criteria_type)}")
+        criteria = self._metric(select_by if select_by is not None else self.default_criteria, "select_by")
         settings = SearchSettings(strategy, n_iter, factor, min_rows, criteria)
         settings.validate()
         self._search = settings
@@ -472,8 +471,18 @@ class BaseML(ABC):
         return td
 
     # ------------------------------------------------------------------ search
-    def _criteria(self):
-        return self._search.criteria if self._search.criteria is not None else self.default_criteria
+    def _criteria(self) -> Metric:
+        return self._search.criteria if self._search.criteria is not None else Metric(self.default_criteria)
+
+    @property
+    @abstractmethod
+    def _task_name(self) -> str:
+        """"classification" or "regression": which metrics apply (see fitfleet.metrics)."""
+        ...
+
+    def _metric(self, criteria, what: str = "criteria"):
+        """A FilteringCriteria member, its name or a Metric (see fitfleet.metrics) as a Metric."""
+        return resolve_metric(criteria, self._task_name, what=what)
 
     def _default_min_rows(self, n_splits: int) -> int:
         """Smallest first halving round: two rows per fold (per class, for classification)."""
@@ -751,7 +760,7 @@ class BaseML(ABC):
 
     @_tracked_run("time_series_split", "train and score every configuration on time-ordered splits")
     @cleanup_shared_memory
-    def time_series_split(self, n_splits: int = 5, *, gap: int = 0, test_size: int | None = None,
+    def time_series_split(self, n_splits: int = 5, gap: int = 0, test_size: int | None = None,
                           max_train_size: int | None = None, holdout: int | float = 0,
                           save: SaveSettings | None = None):
         """Walk-forward validation (scikit-learn's TimeSeriesSplit): the rows must be in time order
@@ -906,9 +915,7 @@ class BaseML(ABC):
         if results is None:
             if not self._results:
                 raise ValueError("no results yet: run time_series_split(..., holdout=n) first")
-            if criteria is not None and self.criteria_type is not None and not in_enum(self.criteria_type, criteria):
-                raise ValueError(f"criteria must be one of {list(self.criteria_type)}")
-            criteria = self._criteria() if criteria is None else self.criteria_type(criteria)
+            criteria = self._criteria() if criteria is None else self._metric(criteria)
             results = rank(self._results, criteria, self.features.n_selectable)[:1]
         train, test = self._holdout
         X, y = self._training_features(), self.targets.data
@@ -944,7 +951,7 @@ class BaseML(ABC):
 
     # ------------------------------------------------------------------ features
     @tracked("Feature selection", operation="choose feature subsets with a SelectKBest score function")
-    def feature_selection(self, algorithm, number_of_features: list[int], *, oldest: bool | None = None):
+    def feature_selection(self, algorithm, number_of_features: list[int], oldest: bool | None = None):
         """Choose feature subsets with a SelectKBest score function (chi2, f_classif,
         f_regression, ...). 10% of the rows (with groups: of the groups) are used for the selection
         and then removed, so they never take part in training or testing.
@@ -1042,29 +1049,56 @@ class BaseML(ABC):
         self._all_features = True
 
     # ------------------------------------------------------------------ results
-    def filter_by(self, criteria):
-        if self.criteria_type is not None and not in_enum(self.criteria_type, criteria):
-            raise ValueError("criteria must be one of {}".format(list(self.criteria_type)))
-        values = [getattr(result, criteria.value) for result in self._results]
+    def filter_by(self, criteria=None, top: int | None = None, at_least: float | None = None,
+                  at_most: float | None = None, refit: bool = True) -> list:
+        """The last run's results chosen by a metric, best first.
 
-        best_value = max(values) if criteria.maximize else min(values)
+        criteria: a FilteringCriteriaClassification / FilteringCriteriaRegression member, its name
+        ("mcc", "roc_auc", "log_loss", "median_ae", ...) or a Metric - your own one too: see
+        fitfleet.metrics. Default: the search() metric (accuracy / r2).
 
-        best = [result for result in self._results if getattr(result, criteria.value) == best_value]
-        return self.refit(best)
+        With no top / at_least / at_most: the best result - every result tied for the best value.
+        at_least / at_most: only results whose value is >= at_least / <= at_most (both may be
+        given). top: at most this many, the best first (after the bounds). Results the metric can't
+        be computed for (e.g. ROC AUC without predict_proba) are left out.
+        refit: fit the chosen results' models so they can be used or saved (as refit() does);
+        False returns them as they are, which is fast for a large leaderboard."""
+        if not self._results:
+            raise ValueError("no results yet: run k_folds(), train_test_split() or time_series_split() first")
+        if top is not None and (isinstance(top, bool) or not isinstance(top, (int, np.integer)) or top < 1):
+            raise ValueError("top must be a whole number >= 1")
+        criteria = self._criteria() if criteria is None else self._metric(criteria)
+        values = {id(r): criteria.of(r) for r in self._results}
+        ranked = [r for r in rank(self._results, criteria, self.features.n_selectable)
+                  if not np.isnan(values[id(r)])]
+        if not ranked:
+            raise ValueError(f"{criteria.name} can't be computed for any result of the last run "
+                             f"(e.g. a probability metric needs models with predict_proba)")
+        if at_least is not None:
+            ranked = [r for r in ranked if values[id(r)] >= at_least]
+        if at_most is not None:
+            ranked = [r for r in ranked if values[id(r)] <= at_most]
+        if top is not None:
+            ranked = ranked[:top]
+        elif at_least is None and at_most is None and ranked:
+            best = values[id(ranked[0])]
+            ranked = [r for r in ranked if values[id(r)] == best]
+        return self.refit(ranked) if refit else ranked
 
-    def experiment_report(self, criteria=None, *, all_params: bool = False):
+    def experiment_report(self, criteria=None, all_params: bool = False):
         """Summary of every configuration the last run trained (classification or regression).
 
-        criteria: metric to rank by (default accuracy / r2). Hyper-parameters set with
+        criteria: metric to rank by (default accuracy / r2): any metric filter_by() takes; when it
+        is not one of the four main ones it gets its own leaderboard column. Hyper-parameters set with
         set_hyper_parameters() are listed per configuration; all_params=True lists every one.
         Returns an ExperimentReport: print() it, or use .leaderboard / .summary / .best,
         .save_csv(folder) and .save_report(folder, ReportFormat.pdf | .html | .dual).
         """
         from fitfleet.results.experiment import ExperimentReport
-        criteria = self.default_criteria if criteria is None else self.criteria_type(criteria)
+        criteria = Metric(self.default_criteria) if criteria is None else self._metric(criteria)
         if not self._results:
             raise ValueError("no results yet: run k_folds(), train_test_split() or leave_one_out() first")
-        task = "classification" if getattr(self.results_type, "is_classification", False) else "regression"
+        task = self._task_name
         grid = None if all_params else self._hyper_parameter
         return ExperimentReport(task, self._results, criteria, self.features, grid,
                                 hyper_parameters=self._hyper_parameter, class_names=self.targets.classes,

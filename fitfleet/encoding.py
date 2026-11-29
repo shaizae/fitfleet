@@ -150,7 +150,7 @@ def _branch(steps: list):
 
 
 def build_encoder(schema: ColumnSchema, columns, model, preprocessing: list | None,
-                  encoding: str = "auto", *, max_onehot: int = MAX_ONEHOT, regression: bool = False,
+                  encoding: str = "auto", max_onehot: int = MAX_ONEHOT, regression: bool = False,
                   random_state: int | None = 0):
     """(encoder, model) for the given original column indexes (None = all columns).
 

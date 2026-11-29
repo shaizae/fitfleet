@@ -25,29 +25,54 @@ class ValidationType(StrEnum):
 
 
 class FilteringCriteriaClassification(StrEnum):
-    """Metric used to rank and filter classification results."""
+    """Every classification metric fitfleet computes, to rank and filter results by.
+
+    Metric(member) knows how to compute each one and whether higher is better (fitfleet.metrics).
+    precision / recall / f1 are weighted by class support; the macro_ ones weight every class
+    equally. roc_auc, average_precision and brier need a binary target, roc_auc_ovr a multiclass
+    one, and those three plus log_loss a model with predict_proba."""
     accuracy = "accuracy"
     f1 = "f1"
     recall = "recall"
     precision = "precision"
+    balanced_accuracy = "balanced_accuracy"
+    macro_precision = "macro_precision"
+    macro_recall = "macro_recall"
+    macro_f1 = "macro_f1"
+    mcc = "mcc"
+    cohen_kappa = "cohen_kappa"
+    roc_auc = "roc_auc"
+    average_precision = "average_precision"
+    brier = "brier"
+    roc_auc_ovr = "roc_auc_ovr"
+    log_loss = "log_loss"
 
     @property
     def maximize(self) -> bool:
-        """Whether a higher value is better (true for every classification metric)."""
-        return self == FilteringCriteriaClassification.accuracy or self == FilteringCriteriaClassification.f1 or self == FilteringCriteriaClassification.recall or self == FilteringCriteriaClassification.precision
+        """Whether a higher value is better."""
+        from fitfleet.metrics import Metric
+        return Metric(self).maximize
 
 
 class FilteringCriteriaRegression(StrEnum):
-    """Metric used to rank and filter regression results."""
+    """Every regression metric fitfleet computes, to rank and filter results by.
+
+    Metric(member) knows how to compute each one and whether higher is better (fitfleet.metrics).
+    mape needs a target that is never 0."""
     mae = "mae"
     mse = "mse"
     rmse = "rmse"
     r2 = "r2"
+    explained_variance = "explained_variance"
+    median_ae = "median_ae"
+    max_error = "max_error"
+    mape = "mape"
 
     @property
     def maximize(self) -> bool:
-        """Whether a higher value is better (only r2; the error metrics are minimized)."""
-        return self == FilteringCriteriaRegression.r2
+        """Whether a higher value is better (r2 and explained_variance; errors are minimized)."""
+        from fitfleet.metrics import Metric
+        return Metric(self).maximize
 
 
 class ReportFormat(StrEnum):

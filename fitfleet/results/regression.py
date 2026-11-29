@@ -1,17 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from functools import partial
 from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 import numpy as np
-from sklearn.metrics import (
-    r2_score,
-    mean_absolute_error,
-    mean_squared_error,
-)
 
+from fitfleet.metrics import Metric
 from fitfleet.results.base import BaseResults
+from fitfleet.utils.enums import FilteringCriteriaRegression
 
 if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
@@ -54,17 +52,12 @@ class RegressionResults(BaseResults):
         return self._rmse
 
     def _extra_metric_functions(self):
-        """Robust and worst-case errors, percentage error and bias, next to R² / MAE / MSE / RMSE."""
-        from sklearn.metrics import (explained_variance_score, max_error, mean_absolute_percentage_error,
-                                     median_absolute_error)
-        y = np.asarray(self._target_test, dtype=float)
-        p = np.asarray(self._pred_test, dtype=float)
-        out = [("explained_variance", lambda: explained_variance_score(y, p)),
-               ("median_ae", lambda: median_absolute_error(y, p)),
-               ("max_error", lambda: max_error(y, p))]
-        if not np.any(y == 0):  # MAPE divides by the target
-            out.append(("mape", lambda: mean_absolute_percentage_error(y, p)))
-        out.append(("mean_residual", lambda: float(np.mean(y - p))))
+        """Every other built-in regression metric (fitfleet.metrics), and the mean residual (bias,
+        reported only: it is best at 0, so it can't rank)."""
+        out = [(c.value, partial(Metric(c).of, self)) for c in FilteringCriteriaRegression
+               if c.value not in self.metrics]
+        out.append(("mean_residual", lambda: float(np.mean(np.asarray(self._target_test, dtype=float)
+                                                          - np.asarray(self._pred_test, dtype=float)))))
         return out
 
     def predict(self) -> None:
@@ -75,10 +68,11 @@ class RegressionResults(BaseResults):
         """Store the predictions, compute the metrics and drop features_test; `proba` is ignored."""
         self._target_test = y_true
         self._pred_test = y_pred
-        self._r2 = r2_score(y_true, y_pred)
-        self._mae = mean_absolute_error(y_true, y_pred)
-        self._mse = mean_squared_error(y_true, y_pred)
-        self._rmse = np.sqrt(self._mse)
+        r = FilteringCriteriaRegression
+        self._r2 = Metric(r.r2).compute(y_true, y_pred)
+        self._mae = Metric(r.mae).compute(y_true, y_pred)
+        self._mse = Metric(r.mse).compute(y_true, y_pred)
+        self._rmse = Metric(r.rmse).compute(y_true, y_pred)
 
         self._features_test = None
 

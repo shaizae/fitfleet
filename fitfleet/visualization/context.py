@@ -8,11 +8,12 @@ does to the result objects meanwhile (e.g. refit() replacing `model`).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 import numpy as np
 
-from fitfleet.utils import is_fitted
+from fitfleet.metrics import Metric
+from fitfleet.utils import FilteringCriteriaClassification, FilteringCriteriaRegression, is_fitted
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
     from fitfleet.results.experiment import ExperimentReport
 
 
-@dataclass(frozen=True, eq=False)  # eq=False: identity comparison (fields hold numpy arrays)
+@dataclass(frozen=True, eq=False, slots=True)  # eq=False: identity comparison (fields hold numpy arrays)
 class ResultView:
     """What a plot may read about one configuration."""
     name: str                         # model class name
@@ -116,7 +117,7 @@ def _array(value) -> np.ndarray | None:
     return None if value is None else np.asarray(value)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VisualizationContext:
     """Everything one report's plots can see.
 
@@ -139,6 +140,8 @@ class VisualizationContext:
     n_columns: int | None = None
     search_log: tuple[dict, ...] = ()
     colors: dict[str, str] = field(default_factory=dict)
+    # function(y_true, y_pred, proba) -> the ranking metric on part of the predictions (one fold)
+    metric_score: Callable | None = None
 
     @property
     def models(self) -> list[str]:
@@ -167,19 +170,22 @@ class VisualizationContext:
             views.append(ResultView.of(result, rank=int(rows[0]) if len(rows) else None, label=name,
                                        class_names=class_names))
         views.sort(key=lambda v: (v.rank is None, v.rank))
-        return cls(scope="experiment", task=report.task, metric=report.criteria.value,
+        return cls(scope="experiment", task=report.task, metric=report.criteria.name,
                    maximize=bool(report.criteria.maximize), best=views[0], best_per_model=tuple(views),
                    leaderboard=board, fit_times=getattr(report, "fit_times", None),
                    hyper_parameters=dict(report.hyper_parameters), feature_names=tuple(report.feature_names),
                    preprocessing=tuple(report.preprocessing), n_rows=report.n_rows, n_columns=report.n_columns,
                    search_log=tuple(getattr(report, "search_log", ()) or ()),
-                   colors=_colors([v.name for v in views]))
+                   colors=_colors([v.name for v in views]),
+                   metric_score=report.criteria.compute)
 
     @classmethod
     def from_result(cls, result: BaseResults) -> VisualizationContext:
         """Snapshot one result, for its own PDF report."""
         task = "classification" if getattr(result, "is_classification", False) else "regression"
         view = ResultView.of(result)
-        metric = "accuracy" if task == "classification" else "r2"
-        return cls(scope="result", task=task, metric=metric, maximize=True, best=view, best_per_model=(view,),
-                   feature_names=view.feature_columns or (), colors=_colors([view.name]))
+        criteria = Metric(FilteringCriteriaClassification.accuracy if task == "classification"
+                          else FilteringCriteriaRegression.r2)
+        return cls(scope="result", task=task, metric=criteria.name, maximize=True, best=view, best_per_model=(view,),
+                   feature_names=view.feature_columns or (), colors=_colors([view.name]),
+                   metric_score=criteria.compute)

@@ -1,6 +1,7 @@
 """Run many scikit-learn models x feature subsets x hyper-parameters in parallel and keep the best."""
 from fitfleet.classification import Classification
 from fitfleet.feature_research import FeatureResearch
+from fitfleet.metrics import Metric
 from fitfleet.model import SavedModel, load
 from fitfleet.regression import Regression
 from fitfleet.train_data import SaveSettings
@@ -10,5 +11,5 @@ from fitfleet.utils import (FilteringCriteriaClassification, FilteringCriteriaRe
 
 __version__ = "0.4.0"
 
-__all__ = ["Classification", "Regression", "FeatureResearch", "FilteringCriteriaClassification", "FilteringCriteriaRegression",
+__all__ = ["Classification", "Regression", "FeatureResearch", "Metric", "FilteringCriteriaClassification", "FilteringCriteriaRegression",
            "ValidationType", "ReportFormat", "SaveSettings", "Sound", "SavedModel", "load", "ExecutionTracker", "ExecutionLog"]

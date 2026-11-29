@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Sequence
 
 import numpy as np
 
+from fitfleet.metrics import Metric
 from fitfleet.encoding import ENCODING_PARAM
 
 if TYPE_CHECKING:
@@ -104,15 +105,17 @@ class FeatureSearch:
 Evaluate = Callable[[list[Candidate], "np.ndarray | None", str], list]
 
 
-def score(result: BaseResults, criteria: FilteringCriteriaClassification | FilteringCriteriaRegression) -> float:
-    """Higher is better, whatever the metric."""
-    value = float(getattr(result, criteria.value))
+def score(result: BaseResults, criteria: Metric | FilteringCriteriaClassification | FilteringCriteriaRegression) -> float:
+    """Higher is better, whatever the metric; a result it can't be computed for scores -inf (ranks last)."""
+    if not isinstance(criteria, Metric):
+        criteria = Metric(criteria)
+    value = criteria.of(result)
     if math.isnan(value):
         return -math.inf
     return value if criteria.maximize else -value
 
 
-def rank(results: list[BaseResults], criteria: FilteringCriteriaClassification | FilteringCriteriaRegression,
+def rank(results: list[BaseResults], criteria: Metric,
          n_columns: int) -> list[BaseResults]:
     """Best first; ties go to the configuration with fewer features (the simpler model)."""
 
@@ -189,7 +192,7 @@ def halving_rounds(n_candidates: int, n_rows: int, min_rows: int, factor: float)
 
 def successive_halving(evaluate: Evaluate, candidates: list[Candidate], subsample: Callable[[int], np.ndarray],
                        n_rows: int, min_rows: int, factor: float,
-                       criteria: FilteringCriteriaClassification | FilteringCriteriaRegression, n_columns: int,
+                       criteria: Metric, n_columns: int,
                        log: list[dict[str, int]]) -> list[BaseResults]:
     """subsample(n) -> the row indexes of one round. Returns the last round's results
     (all of them trained on every row, so they compare fairly with each other).
@@ -211,7 +214,7 @@ def successive_halving(evaluate: Evaluate, candidates: list[Candidate], subsampl
 
 
 def greedy_features(evaluate: Evaluate, tracks: list[tuple[int, dict]], n_columns: int, search: FeatureSearch,
-                    criteria: FilteringCriteriaClassification | FilteringCriteriaRegression,
+                    criteria: Metric,
                     log: list[dict[str, int]]) -> list[BaseResults]:
     """Sequential feature selection, run for every (model, hyper-parameters) track at once:
     each round trains every track's next-step subsets in one pool batch.

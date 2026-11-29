@@ -14,13 +14,13 @@ import pandas as pd
 from sklearn.metrics import auc, roc_curve
 from sklearn.preprocessing import label_binarize
 
+from fitfleet.metrics import Metric
 from fitfleet.search import rank
 from fitfleet.utils import ReportFormat
 
 if TYPE_CHECKING:
     from fitfleet.features import Features
     from fitfleet.results.base import BaseResults
-    from fitfleet.utils import FilteringCriteriaClassification, FilteringCriteriaRegression
 
 
 def _n_selectable(features) -> int:
@@ -28,9 +28,12 @@ def _n_selectable(features) -> int:
     return getattr(features, "n_selectable", None) or features.data.shape[1]
 
 
-def leaderboard(ranked: list[BaseResults], grid: dict[str, list] | None, features: Features) -> pd.DataFrame:
+def leaderboard(ranked: list[BaseResults], grid: dict[str, list] | None, features: Features,
+                criteria=None) -> pd.DataFrame:
     """One row per configuration, in the given order; the index is the rank (1 = best).
     grid: only these hyper-parameters are listed (None = every parameter of the model).
+    criteria: the ranking metric; one the results don't list in .metrics (e.g. "roc_auc" or a
+    custom Metric) gets its own column after the four main metrics (NaN where it can't be computed).
     Features are named after the columns only while the matrix still has one column per name
     (no polynomial expansion); otherwise they are listed as x<index>."""
     names = list(features.columns) if features.columns is not None else None
@@ -53,6 +56,8 @@ def leaderboard(ranked: list[BaseResults], grid: dict[str, list] | None, feature
         rows.append({"model": r.name, "params": json.dumps(params, default=str) if params else "",
                      "n_features": len(index) if index is not None else n_columns,
                      "features": used, "validation": str(r.validation), **r.metrics})
+        if criteria is not None and criteria.name not in r.metrics:
+            rows[-1][criteria.name] = criteria.of(r)
     board = pd.DataFrame(rows)
     board.index = range(1, len(board) + 1)
     return board
@@ -68,9 +73,9 @@ class ExperimentReport:
     """
 
     def __init__(self, task: str, results: list[BaseResults],
-                 criteria: FilteringCriteriaClassification | FilteringCriteriaRegression, features: Features,
+                 criteria: Metric, features: Features,
                  grid: dict[str, list] | None = None, hyper_parameters: dict[str, list] | None = None,
-                 *, class_names=None, search_log: list[dict] | None = None, execution=None) -> None:
+                 class_names=None, search_log: list[dict] | None = None, execution=None) -> None:
         """grid: hyper-parameters listed per configuration (None = all of each model's parameters).
         hyper_parameters: the grid the experiment searched, shown in the setup (default: grid).
         class_names: original class labels in encoded order (classification), used to label plots.
@@ -90,7 +95,7 @@ class ExperimentReport:
         self.preprocessing = [repr(step) for step in getattr(features, "preprocessing", [])]
         self.hyper_parameters = dict(hyper_parameters if hyper_parameters is not None else (grid or {}))
         ranked = rank(results, criteria, _n_selectable(features))
-        self.leaderboard = leaderboard(ranked, grid, features)
+        self.leaderboard = leaderboard(ranked, grid, features, criteria)
         self._best_per_model = {}
         for result in ranked:
             self._best_per_model.setdefault(result.name, result)
@@ -119,7 +124,7 @@ class ExperimentReport:
 
         The leaderboard is ranked, so the first row of each model's group is that model's best.
         """
-        metric = self.criteria.value
+        metric = self.criteria.name
         rows = []
         for model, group in self.leaderboard.groupby("model", sort=False):
             values = group[metric]
@@ -196,13 +201,13 @@ class ExperimentReport:
         yield f"Date            : {self.created:%Y-%m-%d %H:%M:%S}"
         yield f"Data            : {self.n_rows} rows, {self.n_columns} features"
         yield f"Validation      : {best['validation']}"
-        yield f"Ranked by       : {self.criteria.value} ({direction} is better)"
+        yield f"Ranked by       : {self.criteria.name} ({direction} is better)"
         yield f"Models          : {len(self.summary)}"
         yield f"Configurations  : {self.n_configurations}"
         yield ""
         yield from self.setup_lines()
         yield ""
-        yield f"Best: {best['model']}  {self.criteria.value}={best[self.criteria.value]:.4f}"
+        yield f"Best: {best['model']}  {self.criteria.name}={best[self.criteria.name]:.4f}"
         yield f"  params  : {best['params'] or '(defaults)'}"
         yield f"  features: {best['n_features']} ({best['features']})"
         yield "  " + "  ".join(f"{m}={best[m]:.4f}" for m in self.metric_names)
@@ -244,7 +249,7 @@ class ExperimentReport:
     def __repr__(self) -> str:
         """Task, number of configurations and the best model's score."""
         return (f"ExperimentReport({self.task}, {self.n_configurations} configurations, "
-                f"best {self.best['model']} {self.criteria.value}={self.best[self.criteria.value]:.4f})")
+                f"best {self.best['model']} {self.criteria.name}={self.best[self.criteria.name]:.4f})")
 
     def save_csv(self, folder: str | Path) -> tuple[Path, Path]:
         """Write leaderboard.csv and summary.csv into `folder`."""
@@ -297,7 +302,7 @@ class ExperimentReport:
     def _pdf(self, visualizations, top: int):
         """The text part of the PDF (the figures are added when it is built)."""
         from fitfleet.visualization.pdf import PdfReport
-        best, metric = self.best, self.criteria.value
+        best, metric = self.best, self.criteria.name
         direction = "higher is better" if self.criteria.maximize else "lower is better"
         pdf = PdfReport(f"Experiment Report - {self.task}",
                         f"{self.n_configurations} configurations of {len(self.summary)} model(s), ranked by "
@@ -368,7 +373,7 @@ class ExperimentReport:
 
     def _findings(self) -> list[str]:
         """Plain statements read off the results (nothing estimated)."""
-        metric = self.criteria.value
+        metric = self.criteria.name
         out = []
         if len(self.summary) > 1:
             first, second = self.summary.index[0], self.summary.index[1]

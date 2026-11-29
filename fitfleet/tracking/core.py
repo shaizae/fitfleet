@@ -79,7 +79,7 @@ def _iso(moment: datetime.datetime | None) -> str | None:
     return None if moment is None else moment.isoformat(timespec="milliseconds")
 
 
-@dataclass
+@dataclass(slots=True)
 class StageRecord:
     """Everything known about one stage. `to_dict()` is the JSON form written to the logs.
 
@@ -402,7 +402,7 @@ class ExecutionTracker:
     Thread-safe. Use as a context manager, or call start() and finish().
     """
 
-    def __init__(self, name: str = "Execution", *, output_dir: str | Path | None = None,
+    def __init__(self, name: str = "Execution", output_dir: str | Path | None = None,
                  console: bool | Any = True, verbose: bool = False, console_level: int | None = None,
                  task_records: bool = False, module: str = "", operation: str = "",
                  metadata: dict[str, Any] | None = None, outputs: list[Output] = ()) -> None:
@@ -539,7 +539,7 @@ class ExecutionTracker:
             logger.warning("execution log output failed (the run continues): %s", message)
 
     # ------------------------------------------------------------ stages
-    def track(self, name: str, *, module: str | None = None, operation: str = "", parent: str | None = None,
+    def track(self, name: str, module: str | None = None, operation: str = "", parent: str | None = None,
               **metadata: Any) -> Stage:
         """A context manager (or, applied to a function, a decorator) that records one stage.
 
@@ -574,7 +574,7 @@ class ExecutionTracker:
                 self._pending.setdefault((parent_id, record.stage_name), []).append(record)
         return records
 
-    def skip(self, name: str, reason: str, *, parent: str | None = None, module: str = "") -> StageRecord:
+    def skip(self, name: str, reason: str, parent: str | None = None, module: str = "") -> StageRecord:
         """Record (or mark a planned) stage as SKIPPED with a reason users can read."""
         parent_id = self._parent_id(parent)
         record = self._planned(name, parent_id) or self._new_record(name, parent_id, module=module)
@@ -582,7 +582,7 @@ class ExecutionTracker:
         self._close(record, Status.SKIPPED, started=False)
         return record
 
-    def record(self, name: str, status: Status | str, *, parent: str | None = None, module: str = "",
+    def record(self, name: str, status: Status | str, parent: str | None = None, module: str = "",
                operation: str = "", duration: float | None = None, start: float | None = None,
                error_type: str | None = None, error_message: str | None = None, traceback: str | None = None,
                location: str | None = None, reason: str | None = None, pid: int | None = None,
@@ -634,7 +634,7 @@ class ExecutionTracker:
                     return record
         return None
 
-    def _new_record(self, name: str, parent_id: str | None, *, module: str = "", operation: str = "",
+    def _new_record(self, name: str, parent_id: str | None, module: str = "", operation: str = "",
                     metadata: dict[str, Any] | None = None) -> StageRecord:
         with self._lock:
             parent = self._records.get(parent_id) if parent_id is not None else None
@@ -713,7 +713,7 @@ class ExecutionTracker:
         except (AttributeError, TypeError):  # exceptions with __slots__
             pass
 
-    def _close(self, record: StageRecord, status: Status, *, started: bool = True, timed: bool = True) -> None:
+    def _close(self, record: StageRecord, status: Status, started: bool = True, timed: bool = True) -> None:
         with self._lock:
             if record.status.done:
                 return  # already closed (e.g. settled at finish, then a late thread exits)
@@ -819,7 +819,7 @@ def stage(name: str, **kwargs: Any) -> Stage | _NullStage:
     return tracker.track(name, **kwargs)
 
 
-def tracked(name: str | None = None, *, operation: str = "", **metadata: Any) -> Callable:
+def tracked(name: str | None = None, operation: str = "", **metadata: Any) -> Callable:
     """Decorator: each call is a stage of the active tracker (plain call when tracking is off)."""
     def decorate(func: Callable) -> Callable:
         label = name or func.__name__
@@ -845,7 +845,7 @@ def annotate(**metadata: Any) -> None:
 
 
 @contextmanager
-def execution(name: str, *, module: str = "", operation: str = "", metadata: dict[str, Any] | None = None,
+def execution(name: str, module: str = "", operation: str = "", metadata: dict[str, Any] | None = None,
               **tracker_kwargs: Any) -> Iterator[ExecutionTracker]:
     """A stage of the active tracker if there is one, else a new ExecutionTracker whose root is this stage.
 
