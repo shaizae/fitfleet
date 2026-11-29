@@ -6,6 +6,7 @@ import uuid
 import warnings
 import weakref
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from functools import partial, wraps
 from itertools import count
 from multiprocessing.pool import Pool
@@ -118,7 +119,7 @@ class BaseML(ABC):
         # ExecutionTracker of the last run (its own one, or the enclosing tracker when the run was
         # started inside a tracked execution). Users see it only through the three log properties.
         self._execution = None
-        self.save_folder: Path | None = None  # where the last run's save_to= files went
+        self.save_folder: Path | None = None  # where the last run's save= files went
 
     # ------------------------------------------------------------------ setup
     def set(self, features: DataFrame, target: np.ndarray | Series, models: list[BaseEstimator], *,
@@ -618,18 +619,16 @@ class BaseML(ABC):
     # ------------------------------------------------------------------ runs
     @_tracked_run("train_test_split", "train and score every configuration on one train / test split")
     @cleanup_shared_memory
-    def train_test_split(self, ratio: float = 0.8, *, save_to: str | Path | None = None,
-                         report_format: ReportFormat | str = ReportFormat.pdf, save_models: bool = True,
-                         save_reports: bool = True):
+    def train_test_split(self, ratio: float = 0.8, save: SaveSettings | None = None):
         """ratio = fraction of rows used for training (0.8 -> 80% train, 20% test).
 
-        save_to: a folder; each configuration's fitted model and report are written there by its
+        save: a SaveSettings; each configuration's fitted model and report are written by its
         worker as soon as that configuration is trained, so you don't wait for the whole run (see
-        _save_settings). report_format / save_models / save_reports choose what is written."""
+        _save_settings). None (the default) saves nothing."""
         if not 0 < ratio < 1:
             raise ValueError("ratio (fraction of rows used for training) must be between 0 and 1")
         self._start_run()
-        save = self._save_settings(save_to, report_format, save_models, save_reports, "train_test_split")
+        save = self._save_settings(save, "train_test_split")
         save_number = count(1)
         X, y = self._share_data()
         with stage("Split rows", operation=f"split rows {ratio:.0%} train / {1 - ratio:.0%} test"):
@@ -655,14 +654,12 @@ class BaseML(ABC):
 
     @_tracked_run("k_folds", "train and score every configuration with k-fold cross-validation")
     @cleanup_shared_memory
-    def k_folds(self, n_splits: int = 5, shuffle: bool = True, *, save_to: str | Path | None = None,
-                report_format: ReportFormat | str = ReportFormat.pdf, save_models: bool = True,
-                save_reports: bool = True):
+    def k_folds(self, n_splits: int = 5, shuffle: bool = True, save: SaveSettings | None = None):
         """Score every configuration with n_splits-fold cross-validation.
 
-        save_to: a folder; each configuration's model (fitted on all rows, as refit() does) and
-        report are written there by its worker as soon as that configuration is scored (see
-        _save_settings). report_format / save_models / save_reports choose what is written."""
+        save: a SaveSettings; each configuration's model (fitted on all rows, as refit() does) and
+        report are written by its worker as soon as that configuration is scored (see
+        _save_settings). None (the default) saves nothing."""
         if n_splits <= 1:
             raise ValueError("n_splits must be greater than 1")
         if n_splits > len(self.targets.data):
@@ -674,8 +671,7 @@ class BaseML(ABC):
         if leave_one_out and self._search.strategy == "halving" and self._feature_search is None:
             raise ValueError("halving search needs k_folds or train_test_split, not leave-one-out")
         self._start_run()
-        save = self._save_settings(save_to, report_format, save_models, save_reports,
-                                   "leave_one_out" if leave_one_out else "k_folds")
+        save = self._save_settings(save, "leave_one_out" if leave_one_out else "k_folds")
         save_number = count(1)
         X, y = self._share_data()
         seed = self._shared_seed(shuffle, self.random_state)
@@ -707,25 +703,25 @@ class BaseML(ABC):
         self._training_finished()
         return self._results
 
-    def leave_one_out(self, **save):
-        """k_folds with one row per fold. Takes k_folds' save_to= options."""
+    def leave_one_out(self, save: SaveSettings | None = None):
+        """k_folds with one row per fold. save: a SaveSettings, as in k_folds."""
         if self._groups is not None:
             raise ValueError("set() got groups: use leave_one_group_out(), which keeps each group together")
-        return self.k_folds(n_splits=len(self.targets.data), **save)
+        return self.k_folds(n_splits=len(self.targets.data), save=save)
 
-    def leave_one_group_out(self, **save):
+    def leave_one_group_out(self, save: SaveSettings | None = None):
         """k_folds with one fold per group: each group is tested by models trained on all the others.
-        Needs groups in set(). Takes k_folds' save_to= options."""
+        Needs groups in set(). save: a SaveSettings, as in k_folds."""
         if self._groups is None:
             raise ValueError("leave_one_group_out needs groups: pass groups= to set()")
-        return self.k_folds(n_splits=self.n_groups, shuffle=False, **save)
+        return self.k_folds(n_splits=self.n_groups, shuffle=False, save=save)
 
     # ------------------------------------------------------------------ saving while training
-    def _save_settings(self, save_to, report_format, save_models: bool, save_reports: bool,
-                       validation: str) -> SaveSettings | None:
-        """What workers save as each configuration finishes, or None (save_to not given).
+    def _save_settings(self, save: SaveSettings | None, validation: str) -> SaveSettings | None:
+        """The SaveSettings the workers get: the user's, with this run's folder, columns and class
+        names filled in; None when there is nothing to save.
 
-        Files go to save_to/<Task>_<validation>_<date>_<run id>/<NNNN>_<Model>/: the model
+        Files go to save.folder/<Task>_<validation>_<date>_<run id>/<NNNN>_<Model>/: the model
         (model_*.joblib, load it with fitfleet.load) and the report (report_*.pdf / .html), the same
         files result.save_results() writes. NNNN numbers the configurations in the order they were
         sent; each result's `saved_files` lists its files. With halving search only the last round
@@ -733,21 +729,19 @@ class BaseML(ABC):
         Saving costs time: one more fit per configuration for k_folds (on all rows) and the plots of
         every report. A failed save is logged and listed in `save_errors`; it never stops the run."""
         self.save_folder = None
-        if save_to is None:
+        if save is None:
             return None
-        report_format = ReportFormat.parse(report_format)
-        if not (save_models or save_reports):
-            raise ValueError("save_to= needs save_models=True or save_reports=True")
-        folder = (Path(save_to) / f"{type(self).__name__}_{validation}_"
+        if not isinstance(save, SaveSettings):
+            raise TypeError(f"save must be a SaveSettings, not {type(save).__name__}")
+        folder = (Path(save.folder) / f"{type(self).__name__}_{validation}_"
                                   f"{dt.datetime.now():%Y-%m-%d_%H-%M-%S}_{self._run_id}")
         folder.mkdir(parents=True, exist_ok=True)
         self.save_folder = folder
         columns = self.features.columns
         classes = self.targets.classes
-        return SaveSettings(str(folder), report_format, bool(save_models), bool(save_reports),
-                            n_columns=self.features.n_selectable,
-                            feature_columns=None if columns is None else list(columns),
-                            class_names=None if classes is None else list(classes))
+        return replace(save, folder=str(folder), n_columns=self.features.n_selectable,
+                       feature_columns=None if columns is None else list(columns),
+                       class_names=None if classes is None else list(classes))
 
     @staticmethod
     def _set_save(td: TrainData, save: SaveSettings | None, number) -> None:

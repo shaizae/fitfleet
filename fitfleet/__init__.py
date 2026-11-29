@@ -3,6 +3,7 @@ from fitfleet.classification import Classification
 from fitfleet.feature_research import FeatureResearch
 from fitfleet.model import SavedModel, load
 from fitfleet.regression import Regression
+from fitfleet.train_data import SaveSettings
 from fitfleet.tracking import ExecutionLog, ExecutionTracker
 from fitfleet.utils import (FilteringCriteriaClassification, FilteringCriteriaRegression, ReportFormat, Sound,
                             ValidationType)
@@ -10,4 +11,4 @@ from fitfleet.utils import (FilteringCriteriaClassification, FilteringCriteriaRe
 __version__ = "0.3.0"
 
 __all__ = ["Classification", "Regression", "FeatureResearch", "FilteringCriteriaClassification", "FilteringCriteriaRegression",
-           "ValidationType", "ReportFormat", "Sound", "SavedModel", "load", "ExecutionTracker", "ExecutionLog", "__version__"]
+           "ValidationType", "ReportFormat", "SaveSettings", "Sound", "SavedModel", "load", "ExecutionTracker", "ExecutionLog", "__version__"]
