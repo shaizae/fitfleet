@@ -95,6 +95,26 @@ with Classification() as run:
 - `run.groups` returns the group of every row (the labels you passed) as a NumPy array, or `None` without groups.
 - Halving rounds and `feature_selection`'s 10% hold-out pick whole groups too.
 
+## Time series: never train on the future
+
+When rows are in time order (sort them before `set()`), `time_series_split()` validates walk-forward
+(scikit-learn's `TimeSeriesSplit`): each split trains on everything before its test block and tests on the
+next block. The first block is only trained on.
+
+```python
+with Regression() as run:
+    run.set(X, y, models)
+    run.time_series_split(5)                          # 5 walk-forward splits
+    run.time_series_split(5, gap=7, max_train_size=365, test_size=30)
+```
+
+- `gap`: rows skipped between training and testing (e.g. to avoid lagged-feature leakage).
+- `max_train_size`: train only on the latest rows (a sliding window); `test_size`: rows per test block.
+- With `groups=` in `set()`, a group is one time step (a day, a week, ...): groups are ordered by first
+  appearance and never split, and `gap` / `test_size` / `max_train_size` count groups, not rows.
+- Results get `validation == "time_series_split"`; the final model (`refit`) is fit on all rows.
+- In the CLI config: `validation = "time_series_split"` with `n_splits`.
+
 ## Command line
 
 ```

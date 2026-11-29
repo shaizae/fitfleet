@@ -108,6 +108,12 @@ def _fold_splits(train_data: KFoldsTrainData):
         return
     folds = train_data.folds.array
     order = np.argsort(folds, kind="stable")
+    if train_data.time_splits is not None:  # folds = time position of every row; train comes before test
+        positions = folds[order]
+        for bounds in train_data.time_splits:
+            train_start, train_stop, test_start, test_stop = np.searchsorted(positions, bounds)
+            yield order[train_start:train_stop], order[test_start:test_stop]
+        return
     # rows with fold id -1 (left out of a halving round) sort first and are skipped
     bounds = np.searchsorted(folds[order], np.arange(train_data.number_of_folds + 1))
     for k in range(train_data.number_of_folds):

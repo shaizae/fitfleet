@@ -7,6 +7,10 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## 0.3.0 - unreleased
 
 ### Added
+- `time_series_split(n_splits, gap=, test_size=, max_train_size=)`: walk-forward validation with
+  scikit-learn's `TimeSeriesSplit` (rows in time order; a model never trains on later rows). With groups,
+  a group is one time step and is never split. Works with every search strategy; new
+  `ValidationType.time_series_split`, and `validation = "time_series_split"` in the CLI config.
 - Optional groups: `set(..., groups=...)` (a NumPy array or Series, one value per row) keeps every group on one
   side of each split - `k_folds` uses `StratifiedGroupKFold` (classification, falling back to `GroupKFold`)
   or `GroupKFold` (regression); `train_test_split`, halving rounds and `feature_selection` pick whole groups;

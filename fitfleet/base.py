@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from pandas import DataFrame, Series
 from sklearn.base import BaseEstimator
-from sklearn.model_selection import GroupShuffleSplit, train_test_split as sk_train_test_split
+from sklearn.model_selection import GroupShuffleSplit, TimeSeriesSplit, train_test_split as sk_train_test_split
 from tqdm import tqdm
 
 from fitfleet.encoding import ENCODING_PARAM, ENCODINGS, MAX_ONEHOT
@@ -518,6 +518,20 @@ class BaseML(ABC):
             ids[test] = fold
         return ids
 
+    @staticmethod
+    def _time_series_folds(n_rows: int, n_splits: int, gap: int, test_size: int | None,
+                           max_train_size: int | None, groups: np.ndarray = None):
+        """(time position of every row, splits) for a time series split. Without groups the position
+        is the row's index; with groups it is the group's order of first appearance, so a group
+        (e.g. one day) is never split. splits[k] = (train_start, train_stop, test_start, test_stop)
+        of split k in positions, from scikit-learn's TimeSeriesSplit."""
+        positions = np.arange(n_rows) if groups is None else pd.factorize(np.asarray(groups))[0]
+        n_positions = int(positions.max()) + 1
+        splitter = TimeSeriesSplit(n_splits=n_splits, gap=gap, test_size=test_size, max_train_size=max_train_size)
+        splits = [(train[0], train[-1] + 1, test[0], test[-1] + 1)
+                  for train, test in splitter.split(np.zeros(n_positions))]
+        return positions.astype(np.int64), np.array(splits, dtype=np.int64)
+
     # ------------------------------------------------------------------ runs
     @_tracked_run("train_test_split", "train and score every configuration on one train / test split")
     @cleanup_shared_memory
@@ -598,6 +612,60 @@ class BaseML(ABC):
         if self._groups is None:
             raise ValueError("leave_one_group_out needs groups: pass groups= to set()")
         return self.k_folds(n_splits=self.n_groups, shuffle=False)
+
+    @_tracked_run("time_series_split", "train and score every configuration on time-ordered splits")
+    @cleanup_shared_memory
+    def time_series_split(self, n_splits: int = 5, *, gap: int = 0, test_size: int | None = None,
+                          max_train_size: int | None = None):
+        """Walk-forward validation (scikit-learn's TimeSeriesSplit): the rows must be in time order.
+        Split k trains on everything before its test block and tests on the next block, so a model
+        never sees the future. The first block is only trained on, never tested.
+
+        gap: rows left out between the training rows and the test block of each split.
+        test_size: rows in each test block (default: n_rows // (n_splits + 1)).
+        max_train_size: train on at most this many of the latest rows (default: all earlier rows).
+        With groups in set(), a group is one time step (e.g. a day or a week): groups are ordered
+        by first appearance, never split, and gap / test_size / max_train_size count groups."""
+        if n_splits <= 1:
+            raise ValueError("n_splits must be greater than 1")
+        if gap < 0:
+            raise ValueError("gap must be 0 or more")
+        if test_size is not None and self._search.strategy == "halving" and self._feature_search is None:
+            raise ValueError("halving search trains on fewer rows each round: leave test_size at None")
+        groups = self._groups
+        n_rows = len(self.targets.data)
+        # checked before training starts: TimeSeriesSplit raises when the splits don't fit
+        self._time_series_folds(n_rows, n_splits, gap, test_size, max_train_size, groups)
+        self._start_run()
+        X, y = self._share_data()
+        preprocessing = self.features.preprocessing
+        round_number = count(1)
+
+        def share_folds(rows, name):
+            positions = np.full(len(y.array), -1, dtype=np.int64)  # -1 = row not used
+            positions[rows], splits = self._time_series_folds(len(rows), n_splits, gap, test_size, max_train_size,
+                                                              None if groups is None else groups[rows])
+            return self._share(positions, name), splits
+
+        with stage("Compute folds", operation=f"order rows in time and make {n_splits} walk-forward splits",
+                   n_splits=n_splits):
+            folds, time_splits = share_folds(np.arange(n_rows), "folds")
+
+        def evaluate(candidates, rows, desc):
+            round_folds, round_splits = folds, time_splits
+            if rows is not None:  # halving round: the subsample, still in time order
+                round_folds, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
+            tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
+                                                         number_of_folds=n_splits, shuffle=False,
+                                                         random_state=None, folds=round_folds,
+                                                         validation=ValidationType.time_series_split,
+                                                         time_splits=round_splits)
+                     for i, c in enumerate(candidates)]
+            return self._evaluate_batch(train_k_folds_mc, tasks, desc)
+
+        self._results = self._execute(evaluate, np.arange(n_rows), n_splits)
+        self._training_finished()
+        return self._results
 
     # ------------------------------------------------------------------ features
     @tracked("Feature selection", operation="choose feature subsets with a SelectKBest score function")
@@ -744,7 +812,7 @@ class BaseML(ABC):
         """Fit the model of each result in this process so it can be saved or used.
 
         Workers return only metrics and predictions. train_test_split results are
-        refitted on the same training rows; k-fold / leave-one-out results on all rows.
+        refitted on the same training rows; k-fold / leave-one-out / time series results on all rows.
         With preprocessing or a feature subset the fitted model is a Pipeline that takes
         raw rows with all columns, so it can be used on new data as is.
         """
