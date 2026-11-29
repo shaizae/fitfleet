@@ -8,7 +8,7 @@ from fitfleet.tracking import ExecutionLog, ExecutionTracker
 from fitfleet.utils import (FilteringCriteriaClassification, FilteringCriteriaRegression, ReportFormat, Sound,
                             ValidationType)
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = ["Classification", "Regression", "FeatureResearch", "FilteringCriteriaClassification", "FilteringCriteriaRegression",
            "ValidationType", "ReportFormat", "SaveSettings", "Sound", "SavedModel", "load", "ExecutionTracker", "ExecutionLog", "__version__"]

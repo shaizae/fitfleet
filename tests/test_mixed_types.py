@@ -166,6 +166,7 @@ def test_numeric_table_with_gaps_trains():
     y = 2 * X["a"] - X["b"] + r.normal(scale=.1, size=150)
     X.loc[r.random(150) < .15, "a"] = np.nan
     with Regression() as reg:
+        reg.random_state = 0  # fixed folds: an unlucky shuffle (~1 in 100) can push r2 below 0.5
         reg.set(X, y, [LinearRegression()])
         reg.features.polynomial_features(2)  # can't take NaN: an imputer goes first
         result, = reg.k_folds(3)
