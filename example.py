@@ -1,17 +1,15 @@
-"""fitfleet examples - each function is one small, self-contained example.
+"""fitfleet - a short tour of every feature.
 
-Run all of them:          python example.py
-Run only some of them:    python example.py classification regression
+    python example.py                  # run every example
+    python example.py basics search    # run only some
 
-Every example follows the same 4 steps:
-    1. load data           (X = features table, y = target column)
-    2. set up a run        (data + the models to try)
-    3. train               (train_test_split / k_folds / leave_one_out)
-    4. keep the best       (filter_by a metric) and save their reports
-
-Output (PDF reports, PNG plots, CSV, logs) goes into the ./reports folder.
+Output (reports, plots, CSV, logs, models) goes into ./reports.
+The Postgres example runs only when FITFLEET_POSTGRES_URL is set
+(`docker compose up -d --wait` starts a database at postgresql://postgres:pw@localhost:55432/postgres).
 """
+import os
 import sys
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -19,298 +17,253 @@ import pandas as pd
 from sklearn.datasets import load_diabetes, load_iris
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier, RandomForestRegressor
 from sklearn.feature_selection import chi2
-from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
-from fitfleet import ExecutionTracker
-from fitfleet.classification import Classification
-from fitfleet.feature_research import FeatureResearch
-from fitfleet.regression import Regression
-from fitfleet.utils import FilteringCriteriaClassification, FilteringCriteriaRegression, Sound
+import fitfleet
+from fitfleet import (Classification, ExecutionLog, ExecutionTracker, FeatureResearch, FilteringCriteriaClassification,
+                      FilteringCriteriaRegression, Regression, ReportFormat, SaveSettings, Sound)
 
-REPORTS = Path("reports")
+OUT = Path("reports")
 
 
-# ============================================================================ data
-def load_flowers():
-    """Classification data: 150 iris flowers, 4 measurements, 3 species."""
-    data = load_iris()
-    X = pd.DataFrame(data.data, columns=data.feature_names)
-    # targets are 0/1/2 - replace them with the species names so reports are readable
-    y = pd.Series(data.target).map(dict(enumerate(data.target_names)))
-    return X, y
+# ------------------------------------------------------------------ data
+def flowers():
+    """150 iris flowers, 4 numeric features, 3 species (classification)."""
+    d = load_iris()
+    return pd.DataFrame(d.data, columns=d.feature_names), pd.Series(d.target_names[d.target])
 
 
-def load_patients():
-    """Regression data: 442 diabetes patients, 10 features, target = disease progression after a year."""
-    data = load_diabetes()
-    X = pd.DataFrame(data.data, columns=data.feature_names)
-    y = pd.Series(data.target)
-    return X, y
+def patients():
+    """442 diabetes patients, 10 numeric features, disease progression (regression)."""
+    d = load_diabetes()
+    return pd.DataFrame(d.data, columns=d.feature_names), pd.Series(d.target)
 
 
-def load_customers(n=600, seed=0):
-    """Mixed data: text categories, an ordered category, a date, a yes/no column and missing values.
-    Target: did the customer renew their subscription?"""
+def customers(n=500, seed=0):
+    """Mixed data: category, ordered category, yes/no, date, free text, missing values; several rows per
+    customer (the groups). Target: did the customer renew?"""
     rng = np.random.default_rng(seed)
-    city = rng.choice(["Paris", "Rome", "Oslo", "Lima"], n)
-    plan = rng.choice(["basic", "pro", "team"], n, p=[0.5, 0.3, 0.2]).astype(object)
-    plan[rng.random(n) < 0.08] = None                   # some plans are unknown
+    customer = rng.integers(0, 80, n)
+    plan = rng.choice(["basic", "pro", "team"], n).astype(object)
+    plan[rng.random(n) < 0.08] = None
     age = rng.normal(40, 12, n).round()
-    age[rng.random(n) < 0.1] = np.nan                   # some ages are missing
-    has_card = rng.random(n) < 0.6
-    support = rng.choice(["low", "medium", "high"], n)  # ordered: low < medium < high
-    signup = pd.Timestamp("2023-01-01") + pd.to_timedelta(rng.integers(0, 730, n), unit="D")
-    score = (1.5 * (plan == "pro") + 1.0 * (plan == "team") + 0.8 * has_card - 0.6 * (city == "Lima")
-             + 0.4 * (support == "high") - 0.5 * (signup.month == 12))
-    renewed = np.where(score + rng.normal(0, 0.7, n) > 1.0, "renewed", "left")
-    X = pd.DataFrame({"city": city, "plan": plan, "age": age, "has_card": has_card,
-                      "support": support, "signup": signup})
-    return X, pd.Series(renewed)
+    age[rng.random(n) < 0.1] = np.nan
+    happy = rng.random(n) < 0.5
+    note = np.where(happy, "really happy with the service", "slow support and many problems")
+    X = pd.DataFrame({
+        "city": rng.choice(["Paris", "Rome", "Oslo", "Lima"], n),
+        "plan": plan,
+        "support": rng.choice(["low", "medium", "high"], n),
+        "has_card": rng.random(n) < 0.6,
+        "signup": pd.Timestamp("2023-01-01") + pd.to_timedelta(rng.integers(0, 730, n), unit="D"),
+        "age": age,
+        "note": [f"{t} {rng.choice(['so far', 'overall', 'honestly', ''])}".strip() for t in note],
+    })
+    score = 1.2 * (plan == "pro") + 0.8 * X.has_card + 1.0 * happy + rng.normal(0, 0.7, n)
+    return X, pd.Series(np.where(score > 1.2, "renewed", "left")), pd.Series(customer)
 
 
-def load_reviews(n=400, seed=0):
-    """Free text: product reviews (the signal), the store and the price. Target: positive / negative."""
-    rng = np.random.default_rng(seed)
-    good = ["great product works perfectly", "love it excellent quality", "fantastic value very happy"]
-    bad = ["broke after one day", "terrible quality do not buy", "stopped working very disappointed"]
-    when = ["after a week", "so far", "overall", "for the price", "since march", "out of the box", "", "honestly"]
-    who = ["my son says", "my wife thinks", "i think", "we agree", "friends say", "", "the kids said", "i guess"]
-    positive = rng.random(n) < 0.5
-    review = [f"{rng.choice(when)} {rng.choice(good if p else bad)} {rng.choice(who)}".strip() for p in positive]
-    X = pd.DataFrame({"review": review, "store": rng.choice([f"store_{i}" for i in range(60)], n),
-                      "price": rng.normal(20, 5, n).round(2)})
-    return X, pd.Series(np.where(positive, "positive", "negative"))
-
-
-# ============================================================================ 1. the basics
-def classification():
-    """The simplest run: try 3 models on an 80/20 split and save the best one."""
-    # `with` stops the worker processes when the block ends.
-    # sound= is optional: it plays when training is done (ping, double, chime, success, sparkle, alarm, bell).
-    with Classification(sound=Sound.ping) as run:
-        run.set(*load_flowers(), [RandomForestClassifier(), DecisionTreeClassifier(), SVC()])
-
-        run.features.min_max_scaler()  # scale features to 0..1 (fitted on the training rows only)
-        run.train_test_split(0.8)      # train on 80% of the rows, test on the other 20%
-
-        best = run.filter_by(FilteringCriteriaClassification.accuracy)  # the models with the top accuracy
-        for result in best:
-            print(result)
-            result.save_results(REPORTS)
-
-
-def regression():
-    """Same idea for a numeric target: 5-fold cross-validation, keep the lowest error."""
-    with Regression() as run:
-        run.set(*load_patients(), [LinearRegression(), Ridge(), RandomForestRegressor(random_state=0)])
-
-        run.features.standard_scaler()  # mean 0, std 1
-        run.k_folds(5)                  # every model is trained/tested 5 times on different splits
-
-        best = run.filter_by(FilteringCriteriaRegression.rmse)  # rmse / mae: lower is better, r2: higher
-        for result in best:
-            print(result)
-            result.save_results(REPORTS)
-
-
-# ============================================================================ 2. searching for the best setup
-def search_features_and_parameters():
-    """Let the pipeline try feature subsets and hyper-parameters for you.
-
-    Every combination model x feature subset x hyper-parameter value is trained and compared.
-    """
-    with Classification() as run:
-        run.set(*load_flowers(), [RandomForestClassifier(random_state=0), SVC()])
-        run.features.min_max_scaler()  # 0..1 - chi2 below only accepts non-negative values
-
-        # Feature subsets - pick ONE of these:
-        run.feature_selection(chi2, [2, 3])  # only the best 2 and the best 3 features (by a chi2 score)
-        # run.brute_force_features()         # every possible subset (fine for few features, slow for many)
-
-        # Hyper-parameters: a name is only applied to the models that have it
-        # (n_estimators -> RandomForest, C -> SVC).
-        run.set_hyper_parameters({"n_estimators": [50, 100], "C": [0.1, 1, 10]})
-
+# ------------------------------------------------------------------ 1. basics
+def basics():
+    """set -> scale -> train -> keep the best -> save / load / predict."""
+    with Classification(sound=Sound.success) as run:  # sound plays when the `with` ends
+        run.random_state = 0  # repeatable folds
+        run.set(*flowers(), [RandomForestClassifier(), DecisionTreeClassifier(), SVC(probability=True)])
+        run.features.min_max_scaler()  # fitted on training rows only
+        run.train_test_split(0.8)  # 80% train / 20% test
         run.k_folds(5)
-        best = run.filter_by(FilteringCriteriaClassification.f1)
+        run.leave_one_out()
+        best = run.filter_by(FilteringCriteriaClassification.accuracy)  # refitted, ready to use
         print(best[0])
-        best[0].save_results(REPORTS)
+        best[0].save_results(OUT)  # model + PDF report
 
+        path = best[0].save_model(OUT / "models")
+        model = fitfleet.load(path)  # takes raw rows, returns the original labels
+        X, _ = flowers()
+        print(model.predict(X.head(3)), model.predict_proba(X.head(3)).round(2), model.metrics, sep="\n")
 
-# ============================================================================ 3. know your features first
-def feature_research():
-    """Score the features before training, drop the useless ones, then train on the rest."""
-    X, y = load_patients()
-    # the task (regression) is guessed from y; `model` is what the importance methods and the report train
-    research = FeatureResearch(X, y, random_state=0, model=RandomForestRegressor(random_state=0))
-
-    print(research.univariate_scores())         # how strongly each feature alone relates to y
-    print(research.high_correlation_pairs(0.9))  # pairs of features that carry the same information
-    print(research.report())                     # one row per feature, every score + a mean rank (1 = best)
-
-    # The features it recommends dropping, with the reason for each one.
-    to_drop = research.recommend(correlation_threshold=0.9, probe=True)
-    print(to_drop)
-
-    research.save_report(REPORTS)  # everything in one PDF
-
-    # Train only on the features worth keeping.
     with Regression() as run:
-        run.set(X.drop(columns=to_drop.index), y, [Ridge(), RandomForestRegressor(random_state=0)])
-        run.k_folds(5)
-        print(run.filter_by(FilteringCriteriaRegression.r2)[0])
-
-
-# ============================================================================ 4. reports and plots
-def experiment_report():
-    """One PDF that compares every model of the run, plus a detailed PDF for the winner."""
-    with Classification() as run:
-        run.random_state = 0  # same results on every run
-        # probability=True lets SVC draw ROC / precision-recall curves
-        run.set(*load_flowers(), [RandomForestClassifier(random_state=0), SVC(probability=True, random_state=0)])
+        run.set(*patients(), [Ridge(), RandomForestRegressor(random_state=0)])
         run.features.standard_scaler()
+        run.features.polynomial_features(degree=2)
         run.k_folds(5)
-        best = run.filter_by(FilteringCriteriaClassification.accuracy)
-
-        # The whole run: summary, model comparison, confusion matrices, ROC, per-fold scores, runtime...
-        report = run.experiment_report()
-        print(report.save_report(REPORTS)[0])   # prints the PDF's path
-        print(report.last_visualizations.summary())  # e.g. "23 generated, 3 skipped, 0 failed"
+        print(run.filter_by(FilteringCriteriaRegression.rmse)[0])  # rmse / mae / mse: lower, r2: higher
 
 
+# ------------------------------------------------------------------ 2. search
+def search():
+    """Feature subsets x hyper-parameters, and smarter strategies than trying everything."""
+    Classification.process_limit(4)  # at most 4 worker processes
+    with Classification() as run:
+        run.random_state = 0
+        run.set(*flowers(), [RandomForestClassifier(random_state=0), SVC()])
+        run.features.min_max_scaler()  # chi2 needs values >= 0
+        run.set_hyper_parameters({"n_estimators": [20, 50], "C": [0.1, 1, 10]})  # each goes to the models that have it
 
-        # Only the winning model.
-        print(best[0].save_report(REPORTS)[0])
-
-
-# ============================================================================ 5. execution logs
-def execution_log():
-    """Every run records what it did (and what failed, and where) - see docs/execution_tracking.md."""
-    logs = REPORTS / "logs"
-    with Classification(log_dir=logs) as run:
-        run.set(*load_flowers(), [RandomForestClassifier(random_state=0), SVC()])
+        run.feature_selection(chi2, [2, 3])  # best 2 and best 3 features
         run.k_folds(5)
+        run.brute_force_features()  # every subset
+        run.search("random", n_iter=10)  # ... but only 10 random combinations
+        run.k_folds(5)
+        run.search("halving", factor=3)  # successive halving on growing row counts
+        run.k_folds(3)
+        print(run.search_log)
 
-    print(run.execution_log)  # the log as text: result, timings, the tree of stages
-    print(run.save_pdf_log)   # saves it as a PDF into `logs` and returns the path
-    print(run.save_json_log)  # ... or as JSON
-
-def track_your_own_code():
-    """Wrap your own pipeline in an ExecutionTracker: each step is timed and logged.
-
-    Here "Validate" fails on purpose, so the log shows it as FAILED and "Publish" as SKIPPED.
-    """
-    logs = REPORTS / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    try:
-        with ExecutionTracker("Nightly retrain", output_dir=logs, console=print) as tracker:
-            tracker.plan("Download", "Train", "Validate", "Publish")  # the steps we expect to run
-
-            with tracker.track("Download") as step:
-                X, y = load_flowers()
-                step.annotate(rows=len(X))  # extra details shown in the log
-
-            with tracker.track("Train"):
-                with Classification() as run:  # the run's own stages appear nested under "Train"
-                    run.set(X, y, [DecisionTreeClassifier(random_state=0)])
-                    run.k_folds(5)
-
-            with tracker.track("Validate"):
-                raise ValueError("accuracy below the release threshold")
-
-            with tracker.track("Publish"):
-                pass  # never reached
-    except ValueError:
-        pass  # the tracker logs the error and re-raises it; we expected it here
+        run.search("grid")
+        run.forward_selection(max_features=3, tol=0.001)  # greedy instead of brute force
+        run.k_folds(5)
+        run.backward_elimination(min_features=2)
+        run.k_folds(5)
+        print(run.filter_by(FilteringCriteriaClassification.f1)[0])
 
 
-# ============================================================================ mixed data
-def show_column_kinds(X, schema):
-    """Print one row per column: its raw dtype, the kind fitfleet detected, missing values, and examples."""
-    rows = []
-    for name, kind in zip(schema.columns, schema.kinds):
-        values = schema.categories.get(name)
-        if values is None:  # numbers, dates, text: show a few raw values instead of a category list
-            values = X[name].dropna().head(3).tolist()
-        shown = [v.date() if isinstance(v, pd.Timestamp) else v for v in values[:4]]
-        sample = ", ".join(str(v) for v in shown) + (", ..." if len(values) > 4 else "")
-        sample = sample if len(sample) <= 50 else sample[:47] + "..."
-        rows.append({"column": name, "dtype": str(X[name].dtype), "detected kind": kind.value,
-                     "missing": int(X[name].isna().sum()), "values": sample})
-    print(pd.DataFrame(rows).to_string(index=False))
-
-
-def mixed_data():
-    """Text categories, ordered categories, dates, yes/no columns and missing values need no preparation.
-
-    Each model gets the encoding that suits it, fitted on the training rows of every split:
-    one-hot for LogisticRegression (target encoding for columns with many categories), codes for
-    RandomForest, native categories for HistGradientBoosting; dates become year / month / weekday ...;
-    missing values are filled only for models that can't take them."""
-    X, y = load_customers()
-    print("the raw data - no preparation needed:")
-    print(X.head().to_string(), "\n")
+# ------------------------------------------------------------------ 3. mixed data
+def mixed():
+    """Categories, ordered categories, dates, text and missing values - no preparation needed."""
+    X, y, _ = customers()
     with Classification() as run:
         run.random_state = 0
         run.set(X, y, [LogisticRegression(max_iter=1000), RandomForestClassifier(random_state=0),
                        HistGradientBoostingClassifier(random_state=0)],
-                ordinal={"support": ["low", "medium", "high"]})  # text with an order: say which
-        show_column_kinds(X, run.features.schema)        # what fitfleet detected for each column
-        print("totals:", run.features.schema.describe(), "\n")
-        run.features.standard_scaler()  # applied to the number columns only
-        run.forward_selection(max_features=4)  # greedy subsets of the original columns
+                ordinal={"support": ["low", "medium", "high"]},
+                text=["note"])  # kinds are detected; declare to override
+        print(run.features.schema.describe())  # what was detected per column
+        run.features.standard_scaler()  # number columns only
+        run.set_hyper_parameters({"categorical_encoding": ["onehot", "target"]})  # compare encodings
         run.k_folds(5)
-        print(run.experiment_report().leaderboard.head(5).to_string())
-
-        best = run.filter_by(FilteringCriteriaClassification.accuracy)[0]
-        model = best.to_model()
-        # new rows may hold categories never seen in training ("Berlin", "gold") and missing values
-        new = pd.DataFrame({"city": ["Paris", "Berlin"], "plan": ["pro", "gold"], "age": [35, None],
-                            "has_card": [True, False], "support": ["high", "low"],
-                            "signup": pd.to_datetime(["2024-12-05", "2025-03-01"])})
-        print("predictions for new customers:", [str(p) for p in model.predict(new)])
+        model = run.filter_by(FilteringCriteriaClassification.accuracy)[0].to_model()
+        new = pd.DataFrame(
+            {"city": ["Berlin"], "plan": ["gold"], "support": ["high"], "has_card": [True],  # unseen values
+             "signup": pd.to_datetime(["2025-03-01"]), "age": [None], "note": ["really happy overall"]})
+        print("new customer:", model.predict(new))
 
 
-def text_and_encodings():
-    """Free text is detected (values of 3+ words) and turned into 30 numbers per column; it still
-    counts as one column for feature selection. The encoding of categorical columns can be searched
-    like a hyper-parameter, so encodings are compared honestly on the same folds."""
-    X, y = load_reviews()
-    print("the raw data:")
-    print(X.head().to_string(), "\n")
+# ------------------------------------------------------------------ 4. groups
+def groups():
+    """Rows of one customer never end up on both sides of a split."""
+    X, y, customer = customers()
+    with Classification() as run:
+        run.set(X, y, [LogisticRegression(max_iter=1000)], groups=customer)  # one group label per row
+        run.features.standard_scaler()
+        print(run.n_groups, "groups; first rows:", run.groups[:3])
+        run.k_folds(5)  # StratifiedGroupKFold
+        run.train_test_split(0.8)  # 80% of the groups train
+        print(len(run.leave_one_group_out()[0].fold_sizes), "folds, one per customer")
+
+
+# ------------------------------------------------------------------ 5. reports
+def reports():
+    """The experiment report (every configuration) and per-model reports, as PDF and/or HTML."""
     with Classification() as run:
         run.random_state = 0
-        run.set(X, y, [LogisticRegression(max_iter=1000), RandomForestClassifier(random_state=0)])
-        show_column_kinds(X, run.features.schema)  # "review" is detected as text, "store" as categorical
-        print()
-        run.set_hyper_parameters({"categorical_encoding": ["onehot", "target"]})  # 60 stores: which is better?
+        run.set(*flowers(), [RandomForestClassifier(random_state=0), SVC(probability=True, random_state=0)])
+        run.set_hyper_parameters({"C": [0.1, 1]})
         run.k_folds(5)
-        print(run.experiment_report().leaderboard[["model", "params", "features", "accuracy"]].to_string())
+        best = run.filter_by(FilteringCriteriaClassification.accuracy)
 
-        model = run.filter_by(FilteringCriteriaClassification.accuracy)[0].to_model()
-        new = pd.DataFrame({"review": ["excellent quality, love it", "awful, broke in a week"],
-                            "store": ["store_3", "store_new"], "price": [19.5, 25.0]})
-        print("predictions for new reviews:", [str(p) for p in model.predict(new)])
+        report = run.experiment_report()  # or experiment_report("f1")
+        print(report)
+        print(report.leaderboard.head(), report.summary, report.best, report.extra_metrics_table(), sep="\n")
+        report.save_csv(OUT)
+        print(report.save_report(OUT, ReportFormat.dual))  # PDF + HTML from one rendering
+        report.roc_curves()
+        viz = report.visualize()  # every plot, without a report; never raises
+        print(viz.summary())
+        viz.save_images(OUT / "plots")
+
+        print(best[0].fold_metrics(), best[0].extra_metrics, best[0].evaluation_rows(), sep="\n")
+        best[0].save_report(OUT, ReportFormat.html)
 
 
-# ============================================================================ run
-EXAMPLES = {
-    "classification": classification,
-    "regression": regression,
-    "mixed": mixed_data,
-    "text": text_and_encodings,
-    "search": search_features_and_parameters,
-    "research": feature_research,
-    "report": experiment_report,
-    "log": execution_log,
-    "tracking": track_your_own_code,
-}
+# ------------------------------------------------------------------ 6. save while training
+def save_while_training():
+    """Each configuration's model and report are saved the moment it finishes."""
+    with Classification() as run:
+        run.set(*flowers(), [RandomForestClassifier(random_state=0), SVC()])
+        results = run.k_folds(5, save=SaveSettings(OUT / "live", ReportFormat.pdf))
+        run.train_test_split(0.8, save=SaveSettings(OUT / "live", None))  # models only
+        run.train_test_split(0.8, save=SaveSettings(OUT / "live", ReportFormat.html, model=False))  # reports only
+        print(run.save_folder, [p.name for p in results[0].saved_files], results[0].save_errors)
 
-if __name__ == "__main__":
-    # On Windows the worker processes re-import this file, so everything must stay under this `if`.
-    chosen = sys.argv[1:] or list(EXAMPLES)
-    for name in chosen:
+
+# ------------------------------------------------------------------ 7. feature research
+def research():
+    """Understand the features before choosing them."""
+    X, y = patients()
+    r = FeatureResearch(X, y, cv=5, random_state=0, model=RandomForestRegressor(random_state=0))
+    for table in (r.missing_report(), r.constant_features(0.99), r.cardinality(), r.distribution_summary(),
+                  r.univariate_scores(), r.mutual_information(), r.single_feature_score(), r.leakage_check(0.98),
+                  r.high_correlation_pairs(0.9), r.vif(), r.model_importance(), r.permutation_importance(),
+                  r.random_probe(), r.report()):
+        print(table, "\n")
+    drop = r.recommend(probe=True)  # columns to drop, with the reason
+    print(drop)
+    r.save_report(OUT, ReportFormat.dual)
+
+
+# ------------------------------------------------------------------ 8. execution logs
+def logs():
+    """Every run is tracked; wrap your own code in an ExecutionTracker too."""
+    folder = OUT / "logs"
+    with Classification(log_dir=folder) as run:
+        run.set(*flowers(), [DecisionTreeClassifier(random_state=0)])
+        run.k_folds(5)
+        print(run.execution_log, run.save_pdf_log, run.save_html_log, run.save_json_log, sep="\n")
+
+    try:
+        with ExecutionTracker("Nightly retrain", output_dir=folder) as tracker:
+            tracker.plan("Load", "Train", "Validate", "Publish")
+            with tracker.track("Load") as step:
+                X, y = flowers()
+                step.annotate(rows=len(X))
+            with tracker.track("Train"), Classification() as run:  # the run's stages nest under "Train"
+                run.set(X, y, [DecisionTreeClassifier(random_state=0)])
+                run.k_folds(5)
+            with tracker.track("Validate"):
+                raise ValueError("accuracy below threshold")  # FAILED; "Publish" becomes SKIPPED
+    except ValueError:
+        pass
+
+    log = ExecutionLog.load(folder / f"execution_{tracker.execution_id}.json")  # or the whole folder
+    print([stage.stage_name for stage in log.filter(status="fail")], log.find("Validate").reason)
+
+
+# ------------------------------------------------------------------ 9. PostgreSQL
+def postgres():
+    """Features and target from two SQL queries (pip install "fitfleet[postgres]")."""
+    url = os.environ.get("FITFLEET_POSTGRES_URL")
+    if not url:
+        return print("skipped: set FITFLEET_POSTGRES_URL")
+    import psycopg
+
+    X, y = flowers()
+    table = f"flowers_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute(f"CREATE TABLE {table} (id int, a float8, b float8, c float8, d float8, species text)")
+        conn.cursor().executemany(f"INSERT INTO {table} VALUES (%s, %s, %s, %s, %s, %s)",
+                                  [(i, *map(float, r), s) for i, (r, s) in enumerate(zip(X.to_numpy(), y))])
+    try:
+        with Classification(sound=Sound.chime) as run:          # plays when the `with` ends
+            run.postgres_set(url, f"SELECT a, b, c, d FROM {table} ORDER BY id",
+                             f"SELECT species FROM {table} ORDER BY id", [LogisticRegression(max_iter=1000)])
+            # after postgres_set it is a normal run: every validation works
+            run.train_test_split(0.8)
+            print(run.filter_by(FilteringCriteriaClassification.accuracy)[0])
+            run.k_folds(5)
+            print(run.filter_by(FilteringCriteriaClassification.accuracy)[0])
+            run.leave_one_out()
+            print(run.filter_by(FilteringCriteriaClassification.accuracy)[0])
+    finally:
+        with psycopg.connect(url, autocommit=True) as conn:
+            conn.execute(f"DROP TABLE {table}")
+
+
+EXAMPLES = {f.__name__: f for f in
+            (basics, search, mixed, groups, reports, save_while_training, research, logs, postgres)}
+
+if __name__ == "__main__":  # required on Windows: the workers re-import this file
+    for name in sys.argv[1:] or EXAMPLES:
         print(f"\n===== {name} =====")
         EXAMPLES[name]()

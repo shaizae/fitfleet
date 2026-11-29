@@ -849,7 +849,7 @@ def execution(name: str, *, module: str = "", operation: str = "", metadata: dic
               **tracker_kwargs: Any) -> Iterator[ExecutionTracker]:
     """A stage of the active tracker if there is one, else a new ExecutionTracker whose root is this stage.
 
-    Entry points (Experiment.run, BaseML.k_folds, ...) use it so they are tracked on their own and
+    Entry points (BaseML.k_folds, train_test_split, ...) use it so they are tracked on their own and
     nest when called inside a bigger tracked execution. Yields the tracker."""
     tracker = current_tracker()
     if tracker is not None:

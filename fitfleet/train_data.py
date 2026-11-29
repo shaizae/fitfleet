@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -10,7 +11,7 @@ from sklearn.pipeline import Pipeline
 from fitfleet.encoding import build_encoder
 from fitfleet.results.base import BaseResults
 from fitfleet.schema import ColumnSchema
-from fitfleet.utils import SharedMemory, ValidationType
+from fitfleet.utils import ReportFormat, SharedMemory, ValidationType
 
 
 class SelectColumns(TransformerMixin, BaseEstimator):
@@ -76,6 +77,40 @@ def build_estimator(model, preprocessing: list | None, features_index=None, sche
     return Pipeline(steps + [("model", model)])
 
 
+def full_estimator(model, preprocessing: list | None, features_index, n_columns: int,
+                   schema: ColumnSchema | None = None, encoding: str = "auto", encoder_options: dict | None = None):
+    """The estimator BaseML.refit() fits: it takes raw rows with every column, so once fitted it
+    works on new data as is. `n_columns` = selectable columns (all of them -> no selection step)."""
+    if features_index is not None and list(features_index) == list(range(n_columns)):
+        features_index = None
+    return build_estimator(model, preprocessing, features_index, schema, encoding, encoder_options=encoder_options)
+
+
+@dataclass(frozen=True, slots=True)
+class SaveSettings:
+    """Save each configuration's model and report from its worker as soon as it is trained:
+    pass one as save= to BaseML.train_test_split / k_folds / leave_one_out / leave_one_group_out.
+
+    folder: where the run's folder is made (folder/<Task>_<validation>_<date>_<run id>/).
+    report_format: ReportFormat.pdf / .html / .dual (or "pdf" / "html" / "dual"), or None to save
+    no report. Required.
+    model: save the fitted model (model_*.joblib, load it with fitfleet.load).
+
+    n_columns, feature_columns and class_names are filled in by the run; leave them out."""
+    folder: str | Path
+    report_format: ReportFormat | str | None
+    model: bool = True
+    n_columns: int = 0  # selectable columns, see full_estimator
+    feature_columns: list | None = None
+    class_names: list | None = None
+
+    def __post_init__(self):
+        if self.report_format is not None:
+            object.__setattr__(self, "report_format", ReportFormat.parse(self.report_format))
+        if not self.model and self.report_format is None:
+            raise ValueError("SaveSettings saves nothing: set model=True or a report_format")
+
+
 @dataclass(slots=True)
 class TrainData:
     model: Any
@@ -91,6 +126,8 @@ class TrainData:
     encoding: str = "auto"  # categorical encoding: auto (per model) | onehot | ordinal | target
     encoder_options: dict = None  # max_onehot, regression, random_state (see fitfleet.encoding)
     encoding_searched: bool = False  # the encoding came from the hyper-parameter grid: report it
+    save: SaveSettings = None  # save the model / report from the worker once trained (None: don't)
+    save_name: str = None  # subfolder of save.folder for this configuration
 
     @property
     def mixed(self) -> bool:

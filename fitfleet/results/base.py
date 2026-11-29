@@ -48,6 +48,8 @@ class BaseResults(ABC):
     configuration, on one worker core) and, for k-fold runs, `fold_sizes` (rows per
     fold, in the order the pooled predictions are stored); both stay None otherwise.
     time_series_split results also record `train_sizes` (training rows of each split).
+    A run started with save= records `saved_files` (the model and report files the worker
+    wrote for this configuration) and `save_errors` (what failed to save); both None otherwise.
     """
 
     def __init__(self, model: BaseEstimator) -> None:
@@ -66,6 +68,8 @@ class BaseResults(ABC):
         self.fit_time: float | None = None
         self.fold_sizes: np.ndarray | None = None
         self.train_sizes: np.ndarray | None = None  # time_series_split: training rows of each split
+        self.saved_files: list[Path] | None = None
+        self.save_errors: list[str] | None = None
 
     @property
     def name(self) -> str:

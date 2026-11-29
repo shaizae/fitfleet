@@ -1,7 +1,7 @@
 """Read execution records - live (tracker.log()) or from disk (ExecutionLog.load()).
 
 Users output the log only through a run's properties (run.execution_log, run.save_pdf_log,
-run.save_html_log, run.save_json_log - see fitfleet.base.BaseML) and the `fitfleet log` command. The
+run.save_html_log, run.save_json_log - see fitfleet.base.BaseML) and ExecutionLog.load(). The
 text, PDF and HTML builders here (_report, _summary_text, _tree, _details, _add_to_pdf, _save_pdf_log,
 _save_html_log, _save_json_log) are internal to the package.
 """

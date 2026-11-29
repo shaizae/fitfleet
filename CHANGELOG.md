@@ -4,13 +4,13 @@ All notable changes to fitfleet. Versions follow [semantic versioning](https://s
 version is 0.x, a minor release may contain breaking changes, and they are listed under **Removed** or
 **Changed**.
 
-## 0.3.0 - unreleased
+## 0.4.0 - unreleased
 
 ### Added
 - `time_series_split(n_splits, gap=, test_size=, max_train_size=)`: walk-forward validation with
   scikit-learn's `TimeSeriesSplit` (rows in time order; a model never trains on later rows). With groups,
   a group is one time step and is never split. Works with every search strategy; new
-  `ValidationType.time_series_split`, and `validation = "time_series_split"` in the CLI config.
+  `ValidationType.time_series_split`.
   Halving rounds always keep enough rows (groups) for the splits and the gap; a `min_rows` too small for
   them is refused before training.
 - `set(..., time=)`: a column name or one value per row; rows (with target and groups) are sorted by it,
@@ -26,16 +26,31 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   `metric_trend()` gives each metric's slope from the oldest split to the newest (drift). Reports show both.
 - `feature_selection(..., oldest=)`: hold out the oldest 10% of rows (groups) instead of a random 10%;
   the default with `set(time=)`.
+- Save while training: `train_test_split`, `k_folds`, `leave_one_out`, `leave_one_group_out` and
+  `time_series_split` take
+  `save=SaveSettings(folder, report_format, model=True)`; each worker writes its configuration's fitted
+  model and report as soon as it is trained. `report_format` is required: a `ReportFormat` (or "pdf" /
+  "html" / "dual"), or `None` for no report. `run.save_folder` is the run's folder, and every result lists
+  `saved_files` / `save_errors`. With halving search only the last round is saved.
 - Optional groups: `set(..., groups=...)` (a NumPy array or Series, one value per row) keeps every group on one
   side of each split - `k_folds` uses `StratifiedGroupKFold` (classification, falling back to `GroupKFold`)
   or `GroupKFold` (regression); `train_test_split`, halving rounds and `feature_selection` pick whole groups;
   new `leave_one_group_out()`, and `run.groups` returns the group of every row. Without groups nothing changes.
+
+### Removed
+- The `fitfleet` command line (`fitfleet init / run / predict / log`, `python -m fitfleet`): fitfleet is a
+  Python library. Use `Classification` / `Regression`, `fitfleet.load()` and `ExecutionLog.load()`.
+- TOML / JSON experiment configs (`fitfleet.config`: `Experiment`, `EXAMPLE_CONFIG`, `ConfigError`): set up
+  runs in Python with `Classification` / `Regression` instead.
+
+## 0.3.0 - 2026-11-26
+
+### Added
 - HTML reports with the same content as the PDFs, as one self-contained file (plots embedded):
   `save_report(folder, report_format)` on the experiment report, on every result and on `FeatureResearch`,
   with the new `ReportFormat` enum: `ReportFormat.pdf` (default), `.html` or `.dual` (both files, from one
   rendering of the plots). `save_results(folder, report_format)` passes it on, and `run.save_html_log`
-  writes the execution log as HTML. In a config file, `[output] report_format = "pdf" | "html" | "dual"`
-  (default `"pdf"`).
+  writes the execution log as HTML.
 - `postgres_set()`: read the features and the target with two SQL queries from PostgreSQL
   (`pip install "fitfleet[postgres]"`). A `docker-compose.yml` starts a throwaway database for the live test.
 - Additional metrics in every report and in `print(result)`, computed from the out-of-sample predictions

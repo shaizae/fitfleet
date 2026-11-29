@@ -1,3 +1,4 @@
+import datetime as dt
 import multiprocessing
 import os
 import sys
@@ -5,6 +6,7 @@ import uuid
 import warnings
 import weakref
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from functools import partial, wraps
 from itertools import count
 from multiprocessing.pool import Pool
@@ -26,8 +28,8 @@ from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSet
 from fitfleet.target import Target
 from fitfleet.tracking import TrackedTask, current_stage, execution, stage, tracked
 from fitfleet.workers import init_worker, train_k_folds_mc, train_test_split_mc, select_k_best_many
-from fitfleet.train_data import TrainData, KFoldsTrainData, build_estimator
-from fitfleet.utils import Sound, ValidationType, in_enum, is_fitted, create_shared_memory, cleanup_shared_memory, run_block_name, \
+from fitfleet.train_data import TrainData, KFoldsTrainData, SaveSettings, full_estimator
+from fitfleet.utils import ReportFormat, Sound, ValidationType, in_enum, is_fitted, create_shared_memory, cleanup_shared_memory, run_block_name, \
     SharedMemory
 from fitfleet.utils.feature_selection import brute_force, fill_missing, select_k_best_columns
 from fitfleet.utils.postgres import read_postgres
@@ -117,6 +119,7 @@ class BaseML(ABC):
         # ExecutionTracker of the last run (its own one, or the enclosing tracker when the run was
         # started inside a tracked execution). Users see it only through the three log properties.
         self._execution = None
+        self.save_folder: Path | None = None  # where the last run's save= files went
 
     # ------------------------------------------------------------------ setup
     def set(self, features: DataFrame, target: np.ndarray | Series, models: list[BaseEstimator], *,
@@ -616,11 +619,17 @@ class BaseML(ABC):
     # ------------------------------------------------------------------ runs
     @_tracked_run("train_test_split", "train and score every configuration on one train / test split")
     @cleanup_shared_memory
-    def train_test_split(self, ratio: float = 0.8):
-        """ratio = fraction of rows used for training (0.8 -> 80% train, 20% test)."""
+    def train_test_split(self, ratio: float = 0.8, save: SaveSettings | None = None):
+        """ratio = fraction of rows used for training (0.8 -> 80% train, 20% test).
+
+        save: a SaveSettings; each configuration's fitted model and report are written by its
+        worker as soon as that configuration is trained, so you don't wait for the whole run (see
+        _save_settings). None (the default) saves nothing."""
         if not 0 < ratio < 1:
             raise ValueError("ratio (fraction of rows used for training) must be between 0 and 1")
         self._start_run()
+        save = self._save_settings(save, "train_test_split")
+        save_number = count(1)
         X, y = self._share_data()
         with stage("Split rows", operation=f"split rows {ratio:.0%} train / {1 - ratio:.0%} test"):
             train_index, test_index = self._split_rows(ratio, y.array, self._groups)
@@ -634,6 +643,8 @@ class BaseML(ABC):
             for i, candidate in enumerate(candidates):
                 td = self._task(candidate, i, X, y, preprocessing)
                 td.set_indexes(train, test_index)
+                if rows is None:  # halving rounds on part of the rows are not saved, only the last one
+                    self._set_save(td, save, save_number)
                 tasks.append(td)
             return self._evaluate_batch(train_test_split_mc, tasks, desc)
 
@@ -643,7 +654,12 @@ class BaseML(ABC):
 
     @_tracked_run("k_folds", "train and score every configuration with k-fold cross-validation")
     @cleanup_shared_memory
-    def k_folds(self, n_splits: int = 5, shuffle: bool = True):
+    def k_folds(self, n_splits: int = 5, shuffle: bool = True, save: SaveSettings | None = None):
+        """Score every configuration with n_splits-fold cross-validation.
+
+        save: a SaveSettings; each configuration's model (fitted on all rows, as refit() does) and
+        report are written by its worker as soon as that configuration is scored (see
+        _save_settings). None (the default) saves nothing."""
         if n_splits <= 1:
             raise ValueError("n_splits must be greater than 1")
         if n_splits > len(self.targets.data):
@@ -655,6 +671,8 @@ class BaseML(ABC):
         if leave_one_out and self._search.strategy == "halving" and self._feature_search is None:
             raise ValueError("halving search needs k_folds or train_test_split, not leave-one-out")
         self._start_run()
+        save = self._save_settings(save, "leave_one_out" if leave_one_out else "k_folds")
+        save_number = count(1)
         X, y = self._share_data()
         seed = self._shared_seed(shuffle, self.random_state)
         # Folds are computed once here, so every model is scored on identical folds.
@@ -676,28 +694,66 @@ class BaseML(ABC):
                                                          random_state=seed, folds=round_folds,
                                                          validation=validation)
                      for i, c in enumerate(candidates)]
+            if rows is None:  # halving rounds on part of the rows are not saved, only the last one
+                for td in tasks:
+                    self._set_save(td, save, save_number)
             return self._evaluate_batch(train_k_folds_mc, tasks, desc)
 
         self._results = self._execute(evaluate, np.arange(len(y.array)), n_splits)
         self._training_finished()
         return self._results
 
-    def leave_one_out(self):
+    def leave_one_out(self, save: SaveSettings | None = None):
+        """k_folds with one row per fold. save: a SaveSettings, as in k_folds."""
         if self._groups is not None:
             raise ValueError("set() got groups: use leave_one_group_out(), which keeps each group together")
-        return self.k_folds(n_splits=len(self.targets.data))
+        return self.k_folds(n_splits=len(self.targets.data), save=save)
 
-    def leave_one_group_out(self):
+    def leave_one_group_out(self, save: SaveSettings | None = None):
         """k_folds with one fold per group: each group is tested by models trained on all the others.
-        Needs groups in set()."""
+        Needs groups in set(). save: a SaveSettings, as in k_folds."""
         if self._groups is None:
             raise ValueError("leave_one_group_out needs groups: pass groups= to set()")
-        return self.k_folds(n_splits=self.n_groups, shuffle=False)
+        return self.k_folds(n_splits=self.n_groups, shuffle=False, save=save)
+
+    # ------------------------------------------------------------------ saving while training
+    def _save_settings(self, save: SaveSettings | None, validation: str) -> SaveSettings | None:
+        """The SaveSettings the workers get: the user's, with this run's folder, columns and class
+        names filled in; None when there is nothing to save.
+
+        Files go to save.folder/<Task>_<validation>_<date>_<run id>/<NNNN>_<Model>/: the model
+        (model_*.joblib, load it with fitfleet.load) and the report (report_*.pdf / .html), the same
+        files result.save_results() writes. NNNN numbers the configurations in the order they were
+        sent; each result's `saved_files` lists its files. With halving search only the last round
+        (all rows) is saved; with forward / backward selection every subset tried is saved.
+        Saving costs time: one more fit per configuration for k_folds (on all rows) and the plots of
+        every report. A failed save is logged and listed in `save_errors`; it never stops the run."""
+        self.save_folder = None
+        if save is None:
+            return None
+        if not isinstance(save, SaveSettings):
+            raise TypeError(f"save must be a SaveSettings, not {type(save).__name__}")
+        folder = (Path(save.folder) / f"{type(self).__name__}_{validation}_"
+                                  f"{dt.datetime.now():%Y-%m-%d_%H-%M-%S}_{self._run_id}")
+        folder.mkdir(parents=True, exist_ok=True)
+        self.save_folder = folder
+        columns = self.features.columns
+        classes = self.targets.classes
+        return replace(save, folder=str(folder), n_columns=self.features.n_selectable,
+                       feature_columns=None if columns is None else list(columns),
+                       class_names=None if classes is None else list(classes))
+
+    @staticmethod
+    def _set_save(td: TrainData, save: SaveSettings | None, number) -> None:
+        if save is not None:
+            td.save = save
+            td.save_name = f"{next(number):04d}_{td.name}"
 
     @_tracked_run("time_series_split", "train and score every configuration on time-ordered splits")
     @cleanup_shared_memory
     def time_series_split(self, n_splits: int = 5, *, gap: int = 0, test_size: int | None = None,
-                          max_train_size: int | None = None, holdout: int | float = 0):
+                          max_train_size: int | None = None, holdout: int | float = 0,
+                          save: SaveSettings | None = None):
         """Walk-forward validation (scikit-learn's TimeSeriesSplit): the rows must be in time order
         (set(..., time=) sorts them). Split k trains on everything before its test block and tests
         on the next block, so a model never sees the future. The first block is only trained on.
@@ -713,7 +769,10 @@ class BaseML(ABC):
 
         For classification every split's training rows must hold at least two classes; a class a
         split tests but never trained on gives a warning. Result.fold_metrics() scores each split,
-        oldest first, and also gives its training rows."""
+        oldest first, and also gives its training rows.
+
+        save: a SaveSettings, as in k_folds; each configuration's saved model is fitted on every
+        row, hold-out included, as refit() does (score_holdout() fits on the rows before it)."""
         if n_splits <= 1:
             raise ValueError("n_splits must be greater than 1")
         if gap < 0:
@@ -741,6 +800,8 @@ class BaseML(ABC):
             raise ValueError(f"halving min_rows={min_rows} is too few for {n_splits} time series splits with "
                              f"gap={gap}: use min_rows >= {min_steps}")
         self._start_run()
+        save = self._save_settings(save, "time_series_split")
+        save_number = count(1)
         self._holdout = None
         if n_holdout:
             self._holdout = (np.flatnonzero(steps < first_holdout - gap), np.flatnonzero(steps >= first_holdout))
@@ -768,6 +829,9 @@ class BaseML(ABC):
                                                          validation=ValidationType.time_series_split,
                                                          time_splits=round_splits)
                      for i, c in enumerate(candidates)]
+            if rows is None:  # halving rounds on part of the rows are not saved, only the last one
+                for td in tasks:
+                    self._set_save(td, save, save_number)
             return self._evaluate_batch(train_k_folds_mc, tasks, desc)
 
         self._results = self._execute(evaluate, cv_rows, n_splits, min_steps)
@@ -857,13 +921,10 @@ class BaseML(ABC):
         with stage("Score hold-out", operation=f"fit {len(results)} configuration(s) on the rows before the "
                                                 f"hold-out and score them on its {len(test)} rows"):
             for result in results:
-                columns = result.features_index
-                if columns is not None and list(columns) == list(range(n_columns)):
-                    columns = None
                 encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
                 model = clone(_unfitted_model(result.model), safe=False)
-                estimator = build_estimator(clone(model, safe=False), preprocessing, columns, schema, encoding,
-                                            encoder_options=self._encoder_options())
+                estimator = full_estimator(clone(model, safe=False), preprocessing, result.features_index, n_columns,
+                                           schema, encoding, encoder_options=self._encoder_options())
                 estimator.fit(X[train], y[train])
                 pred, proba = estimator.predict(X[test]), None
                 if classes is not None and hasattr(estimator, "predict_proba"):
@@ -1057,12 +1118,9 @@ class BaseML(ABC):
             if is_fitted(result.model):
                 continue
             rows = self._train_index if result.validation == ValidationType.train_test_split else slice(None)
-            columns = result.features_index
-            if columns is not None and list(columns) == list(range(n_columns)):
-                columns = None  # all columns: no selection step needed
             encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
-            estimator = build_estimator(result.model, preprocessing, columns, schema, encoding,
-                                        encoder_options=self._encoder_options())
+            estimator = full_estimator(result.model, preprocessing, result.features_index, n_columns, schema,
+                                       encoding, encoder_options=self._encoder_options())
             estimator.fit(X[rows], y[rows])
             result.model = estimator
         return results
@@ -1074,7 +1132,7 @@ def _unfitted_model(model):
     steps = getattr(model, "steps", None)
     if (is_fitted(model) and steps and steps[-1][0] == "model"
             and all(name in ("select", "encode") or name.startswith("pre") for name, _ in steps[:-1])):
-        return steps[-1][1]  # a Pipeline build_estimator made, not one the user passed as a model
+        return steps[-1][1]  # a Pipeline full_estimator made, not one the user passed as a model
     return model
 
 
