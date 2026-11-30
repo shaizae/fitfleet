@@ -70,6 +70,7 @@ class VisualizationResult:
     status: VizStatus
     image: bytes | None = None          # PNG
     size_px: tuple[int, int] | None = None
+    hover: list[dict] | None = None     # tooltip boxes over the PNG for the HTML report (fitfleet.visualization.hover)
     models: tuple[str, ...] = ()
     metrics: dict[str, Any] = field(default_factory=dict)
     note: str = ""
@@ -170,7 +171,7 @@ class VisualizationReport:
     def without_images(self) -> VisualizationReport:
         """The same records with the PNG bytes dropped (to keep after the PDF is written)."""
         from dataclasses import replace
-        return VisualizationReport([replace(r, image=None) for r in self.results])
+        return VisualizationReport([replace(r, image=None, hover=None) for r in self.results])
 
     def save_images(self, folder) -> list:
         """Write every generated plot as <key>.png into `folder`; returns the paths."""
@@ -189,8 +190,9 @@ def _safe_name(key: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in key)
 
 
-def _figure_to_png(fig: Figure) -> tuple[bytes, tuple[int, int]]:
-    """Draw with Agg (no pyplot, no GUI backend); return (RGB PNG bytes, (width, height) px).
+def _figure_to_png(fig: Figure) -> tuple[bytes, tuple[int, int], list[dict]]:
+    """Draw with Agg (no pyplot, no GUI backend); return (RGB PNG bytes, (width, height) px, the
+    hover boxes the plot registered, in image fractions - see fitfleet.visualization.hover).
 
     RGB, not RGBA: the figures are opaque, and an alpha channel would make the PDF carry a
     second (mask) image per figure."""
@@ -203,7 +205,8 @@ def _figure_to_png(fig: Figure) -> tuple[bytes, tuple[int, int]]:
     rgb = np.asarray(canvas.buffer_rgba())[..., :3]
     buffer = io.BytesIO()
     Image.fromarray(rgb).save(buffer, format="PNG", dpi=(DPI, DPI), optimize=True)
-    return buffer.getvalue(), (rgb.shape[1], rgb.shape[0])
+    from fitfleet.visualization.hover import collect
+    return buffer.getvalue(), (rgb.shape[1], rgb.shape[0]), collect(fig, rgb.shape[1], rgb.shape[0])
 
 
 def _release(fig) -> None:
@@ -287,8 +290,8 @@ class VisualizationManager:
                 rendered = spec.render(ctx, item)
                 fig = rendered.figure
                 wrap_titles(fig)
-                image, size = _figure_to_png(fig)
-            return _record(spec, key, title, VizStatus.SUCCESS, image=image, size_px=size,
+                image, size, hover = _figure_to_png(fig)
+            return _record(spec, key, title, VizStatus.SUCCESS, image=image, size_px=size, hover=hover or None,
                            models=tuple(rendered.models), metrics=dict(rendered.metrics), note=rendered.note,
                            seconds=time.perf_counter() - start)
         except SkipVisualization as e:

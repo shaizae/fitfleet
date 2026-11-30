@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from fitfleet.visualization import hover
 from fitfleet.visualization.core import Rendered, SkipVisualization, Visualization, register
 from fitfleet.visualization.plots._common import need, short
 from fitfleet.visualization.style import new_figure
@@ -61,7 +62,8 @@ def _importance(ctx, view):
     names, scaled = _feature_names(ctx, view, len(values))
     order = np.argsort(values)[::-1][:TOP]
     fig, ax = new_figure(7, 0.3 * len(order) + 1.5)
-    ax.barh(range(len(order)), values[order], height=0.6, color=ctx.color(view.name))
+    bars = ax.barh(range(len(order)), values[order], height=0.6, color=ctx.color(view.name))
+    hover.boxes(bars, [f"{names[i]}: {values[i]:.4f} (#{k + 1} of {len(values)})" for k, i in enumerate(order)])
     ax.set_yticks(range(len(order)), [short(names[i], 32) for i in order])
     ax.invert_yaxis()
     ax.set_xlabel(kind)

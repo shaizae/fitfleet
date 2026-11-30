@@ -314,6 +314,16 @@ printed it starts a new page wherever the PDF does. `ReportFormat.dual` draws th
 both files; the strings `"pdf"`, `"html"` and `"dual"` work too. `result.save_results(folder, ReportFormat.dual)`
 saves the model with both reports. `save_report` returns the paths it wrote, PDF first.
 
+**The HTML report is interactive**, with a little inline JavaScript (no network, no extra install):
+- **Hover over a plot** for the exact value under the mouse: a bar's score, a configuration's rank, parameters
+  and score, a fold of the cross-validation, a confusion-matrix cell, a point on the ROC curve with its
+  threshold, an actual / predicted pair. The plots are the same images as in the PDF; the hover layer sits on top.
+- **Click a column header** to sort any table (numbers as numbers; click again to reverse).
+- **The leaderboard lists every configuration**, not only the top `report.top` (20) of the PDF: type in the
+  filter box to find a model, parameter or value, "Show all" expands the list, and after `k_folds()` the
+  "tied with #1 only" switch keeps the configurations statistically tied with #1 (marked with a blue edge).
+- Without JavaScript the page still shows every table, row and plot; printing hides the controls.
+
 **Save while training.** Pass `save=SaveSettings(...)` to `train_test_split`, `k_folds`, `leave_one_out` or
 `leave_one_group_out` and each worker saves its configuration's fitted model and report the moment that
 configuration finishes, so you can open the first results while the rest are still training:
