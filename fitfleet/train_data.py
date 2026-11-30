@@ -212,15 +212,21 @@ class KFoldsTrainData(TrainData):
     # time series split: `folds` holds the time position of every row (-1 = not used) and row k
     # is (train_start, train_stop, test_start, test_stop) of split k, in time positions
     time_splits: np.ndarray = None
+    # k_folds(repeats=): `folds` then holds one row of fold ids per repeat, shape (repeats, n_rows)
+    repeats: int = 1
+    # run only this repeat's folds (0-based); the parent joins the repeats of a configuration.
+    # None: every repeat in this one task
+    repeat_index: int = None
 
     @staticmethod
     def set_from_train_data(train_data: TrainData, number_of_folds: int, shuffle: bool,
                             random_state: int, folds: SharedMemory = None,
                             validation: ValidationType = None,
-                            time_splits: np.ndarray = None) -> KFoldsTrainData:
+                            time_splits: np.ndarray = None, repeats: int = 1) -> KFoldsTrainData:
         return KFoldsTrainData(**dict(train_data), number_of_folds=number_of_folds, shuffle=shuffle,
                                random_state=random_state, folds=folds, validation=validation,
-                               time_splits=time_splits)
+                               time_splits=time_splits, repeats=repeats)
 
     def cost(self) -> float:
-        return TrainData.cost(self) * max(1, self.number_of_folds)
+        repeats = 1 if self.repeat_index is not None else max(1, self.repeats)
+        return TrainData.cost(self) * max(1, self.number_of_folds) * repeats

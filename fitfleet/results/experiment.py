@@ -16,6 +16,7 @@ from sklearn.preprocessing import label_binarize
 
 from fitfleet.metrics import Metric
 from fitfleet.search import rank
+from fitfleet.significance import DEFAULT_ALPHA, compare_to_best
 from fitfleet.utils import ReportFormat
 
 if TYPE_CHECKING:
@@ -75,12 +76,15 @@ class ExperimentReport:
     def __init__(self, task: str, results: list[BaseResults],
                  criteria: Metric, features: Features,
                  grid: dict[str, list] | None = None, hyper_parameters: dict[str, list] | None = None,
-                 class_names=None, search_log: list[dict] | None = None, execution=None) -> None:
+                 class_names=None, search_log: list[dict] | None = None, execution=None,
+                 alpha: float = DEFAULT_ALPHA) -> None:
         """grid: hyper-parameters listed per configuration (None = all of each model's parameters).
         hyper_parameters: the grid the experiment searched, shown in the setup (default: grid).
         class_names: original class labels in encoded order (classification), used to label plots.
         search_log: the run's search_log (halving rounds / greedy feature steps), shown in the PDF.
         execution: the run's ExecutionTracker / ExecutionLog, added to the PDF as "Execution Summary".
+        alpha: significance level of the comparison with #1 (fitfleet.significance): k-fold runs get
+        the leaderboard columns p_vs_best and tied_with_best.
         Each model's best configuration is kept for the ROC curves and the report's plots."""
         if not results:
             raise ValueError("no results to report: run k_folds(), train_test_split() or leave_one_out() first")
@@ -96,6 +100,12 @@ class ExperimentReport:
         self.hyper_parameters = dict(hyper_parameters if hyper_parameters is not None else (grid or {}))
         ranked = rank(results, criteria, _n_selectable(features))
         self.leaderboard = leaderboard(ranked, grid, features, criteria)
+        self.alpha = alpha
+        p_values, tied = compare_to_best(ranked, criteria, alpha)
+        self.compared = bool(np.isfinite(p_values).any())  # k-fold results: the significance columns exist
+        if self.compared:
+            self.leaderboard["p_vs_best"] = p_values
+            self.leaderboard["tied_with_best"] = tied
         self._best_per_model = {}
         for result in ranked:
             self._best_per_model.setdefault(result.name, result)
@@ -215,6 +225,25 @@ class ExperimentReport:
         if extra:
             for line in textwrap.wrap("  ".join(f"{m}={v:.4f}" for m, v in extra.items()), 110):
                 yield "  " + line
+        if self.compared:
+            yield ""
+            yield f"Tied with #1    : {self.tied_text()}"
+
+    @property
+    def n_tied(self) -> int:
+        """Configurations, other than #1, the folds can't tell apart from #1 (0 without the test)."""
+        if not self.compared:
+            return 0
+        return int((self.leaderboard["tied_with_best"].iloc[1:] == True).sum())  # noqa: E712 - None = not compared
+
+    def tied_text(self) -> str:
+        """One line on how many configurations are statistically tied with #1."""
+        board = self.leaderboard["tied_with_best"]
+        compared = int(board.iloc[1:].notna().sum())
+        folds = self._best_per_model[self.best["model"]].fold_sizes if self.best["model"] in self._best_per_model else None
+        n_folds = 0 if folds is None else len(folds)
+        return (f"{self.n_tied} of the other {compared} configurations (corrected resampled t-test on "
+                f"{n_folds} folds, alpha={self.alpha:g}; tied = p_vs_best >= alpha)")
 
     def setup_lines(self) -> Iterator[str]:
         """The features, preprocessing and hyper-parameters the experiment used."""
@@ -320,6 +349,7 @@ class ExperimentReport:
             ("hyper-parameters", best["params"] or "(defaults)"),
             ("features", f"{best['n_features']}: {textwrap.shorten(str(best['features']), 300)}"),
             ("validation", f"{best['validation']}  ·  {self._evaluated_on()}"),
+        ] + ([("tied with #1", self.tied_text())] if self.compared else []) + [
             ("configurations / models", f"{self.n_configurations} / {len(self.summary)}"),
             ("visualizations", visualizations.summary()),
         ])
@@ -362,6 +392,16 @@ class ExperimentReport:
         if self.fit_times.notna().any():
             board = board.assign(fit_time_s=self.fit_times)
         pdf.table(section, board, max_rows=top)
+        if self.compared:
+            repeats = self._best_per_model[best["model"]].n_repeats if best["model"] in self._best_per_model else 1
+            pdf.paragraph(section, f"p_vs_best compares each configuration with #1 fold by fold (corrected resampled "
+                                   f"t-test of Nadeau & Bengio, which allows for folds sharing training rows). "
+                                   f"tied_with_best = True: p_vs_best >= {self.alpha:g}, so the folds give no evidence "
+                                   f"that it is worse than #1 - prefer the simplest or fastest of the tied ones. "
+                                   f"Empty: not scored on the same folds as #1."
+                          + ("" if repeats > 1 else " With a single k-fold run the test has few folds and finds "
+                                                    "few differences: k_folds(repeats=3) or more makes it "
+                                                    "much more reliable."))
         detail = ("confusion matrix, ROC and precision-recall curves, per-class scores, calibration"
                   if self.task == "classification" else
                   "actual vs predicted, residual diagnostics, Q-Q plot, error by target range")
@@ -379,6 +419,9 @@ class ExperimentReport:
             first, second = self.summary.index[0], self.summary.index[1]
             gap = abs(self.summary.iloc[0][f"best_{metric}"] - self.summary.iloc[1][f"best_{metric}"])
             out.append(f"{first} leads {second} by {gap:.4f} {metric} (best configuration of each).")
+        if self.compared:
+            out.append(f"{self.n_tied} configuration(s) are statistically tied with #1 "
+                       f"(p_vs_best >= {self.alpha:g} in the leaderboard).")
         spread = self.summary[f"std_{metric}"]
         if spread.notna().any() and (self.summary["configurations"] > 1).any():
             model = spread.idxmax()

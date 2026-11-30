@@ -69,6 +69,7 @@ class BaseResults(ABC):
         self.candidate_id = None
         self.fit_time: float | None = None
         self.fold_sizes: np.ndarray | None = None
+        self.repeats: int = 1  # k_folds(repeats=): fold_sizes then lists every repeat's folds, repeat 1 first
         self.train_sizes: np.ndarray | None = None  # time_series_split: training rows of each split
         self.saved_files: list[Path] | None = None
         self.save_errors: list[str] | None = None
@@ -212,6 +213,9 @@ class BaseResults(ABC):
                           None if weights is None else weights[a:b])
             rows.append({"rows": int(b - a), **part.metrics})
         table = pd.DataFrame(rows, index=pd.RangeIndex(1, len(rows) + 1, name="fold"))
+        repeats = self.n_repeats
+        if repeats > 1 and len(table) % repeats == 0:  # repeated k-fold: which repeat each fold belongs to
+            table.insert(0, "repeat", np.repeat(np.arange(1, repeats + 1), len(table) // repeats))
         trained = self.train_sizes
         if trained is not None and len(trained) == len(table):
             table.insert(1, "train_rows", np.asarray(trained, dtype=int))
@@ -238,7 +242,38 @@ class BaseResults(ABC):
             return f"{n} rows{weighted}"
         low, high = int(np.min(sizes)), int(np.max(sizes))
         each = f"{low}" if low == high else f"{low}-{high}"
+        repeats = self.n_repeats
+        if repeats > 1:
+            return (f"{n // repeats} rows x {repeats} repeats in {len(sizes)} folds "
+                    f"({len(sizes) // repeats} per repeat, {each} rows each){weighted}")
         return f"{n} rows in {len(sizes)} folds ({each} rows each){weighted}"
+
+    @classmethod
+    def join_repeats(cls, parts: list[BaseResults]) -> BaseResults:
+        """One result from the repeats of one k-fold configuration, each trained by its own task, in
+        repeat order: the same result one task running every repeat would return."""
+        first = parts[0]
+        out = type(first)(first.model)
+
+        def pooled(name):
+            values = [getattr(p, name, None) for p in parts]
+            return None if any(v is None for v in values) else np.concatenate(values)
+
+        out.evaluate(pooled("_target_test"), pooled("_pred_test"), pooled("_predict_score"),
+                     pooled("_sample_weight"))
+        for name in ("features_index", "feature_columns", "schema", "categorical_encoding", "class_names",
+                     "candidate_id", "_validation"):
+            setattr(out, name, getattr(first, name, None))
+        times = [p.fit_time for p in parts]
+        out.fit_time = None if any(t is None for t in times) else float(sum(times))  # worker time, all repeats
+        out.fold_sizes = pooled("fold_sizes")
+        out.repeats = len(parts)
+        return out
+
+    @property
+    def n_repeats(self) -> int:
+        """How many times the k-fold cross-validation was repeated (1 for any other validation)."""
+        return int(getattr(self, "repeats", 1) or 1)  # results saved before repeats existed have none
 
     def to_model(self) -> SavedModel:
         """The fitted model with its column names, labels and scores, ready to save or predict."""
@@ -342,7 +377,7 @@ class BaseResults(ABC):
         folds = self.fold_metrics()
         if folds is not None:
             section = "Cross-Validation Analysis"
-            counts = [c for c in ("rows", "train_rows") if c in folds]
+            counts = [c for c in ("repeat", "rows", "train_rows") if c in folds]
             if "train_rows" in folds:
                 text = ("Each metric computed on every walk-forward split separately, oldest test block first; "
                         "each split trains only on rows before its test block (train_rows). The pooled values "
@@ -357,7 +392,10 @@ class BaseResults(ABC):
                 pdf.paragraph(section, "Each metric computed on every validation fold separately. The pooled values "
                                        "in the summary use every row at once, so they are not exactly the mean of "
                                        "the folds. Folds share training rows: the spread understates the true "
-                                       "variance.")
+                                       "variance."
+                              + (f" The cross-validation was repeated {self.n_repeats} times, each time with "
+                                 f"the rows shuffled into new folds; `repeat` says which repeat a fold belongs "
+                                 f"to, and the summary pools every repeat." if self.n_repeats > 1 else ""))
             stats = folds.drop(columns=counts).agg(["mean", "std"]).rename(index={"std": "sd"})
             pdf.table(section, pd.concat([folds.astype({c: object for c in counts}), stats]).rename_axis("fold"))
         from fitfleet.results.experiment import _add_execution

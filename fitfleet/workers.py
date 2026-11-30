@@ -182,16 +182,26 @@ def _fold_splits(train_data: KFoldsTrainData):
         yield from kf.split(np.empty(train_data.target.shape[0]))
         return
     folds = train_data.folds.array
-    order = np.argsort(folds, kind="stable")
     if train_data.time_splits is not None:  # folds = time position of every row; train comes before test
+        order = np.argsort(folds, kind="stable")
         positions = folds[order]
         for bounds in train_data.time_splits:
             train_start, train_stop, test_start, test_stop = np.searchsorted(positions, bounds)
             yield order[train_start:train_stop], order[test_start:test_stop]
         return
+    # k_folds(repeats=): one row of fold ids per repeat; the folds of repeat 1 come first
+    if folds.ndim == 2 and train_data.repeat_index is not None:  # this task runs one repeat only
+        folds = folds[train_data.repeat_index]
+    for ids in (folds if folds.ndim == 2 else [folds]):
+        yield from _k_fold_splits(ids, train_data.number_of_folds)
+
+
+def _k_fold_splits(folds: np.ndarray, number_of_folds: int):
+    """(train, test) row indexes of each fold, from the fold id of every row."""
+    order = np.argsort(folds, kind="stable")
     # rows with fold id -1 (left out of a halving round) sort first and are skipped
-    bounds = np.searchsorted(folds[order], np.arange(train_data.number_of_folds + 1))
-    for k in range(train_data.number_of_folds):
+    bounds = np.searchsorted(folds[order], np.arange(number_of_folds + 1))
+    for k in range(number_of_folds):
         test = order[bounds[k]:bounds[k + 1]]
         train = np.concatenate([order[bounds[0]:bounds[k]], order[bounds[k + 1]:]])
         yield train, test
@@ -223,6 +233,10 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     # k-th block of fold_sizes[k] rows of the pooled predictions.
     result.fit_time = fit_time
     result.fold_sizes = np.array([len(t) for t in truths], dtype=np.int64)
+    if train_data.repeat_index is None:
+        result.repeats = train_data.repeats  # fold_sizes lists every repeat's folds, repeat 1 first
+    else:  # one repeat of several: BaseML joins the repeats of this configuration
+        result.repeat_index = train_data.repeat_index
     if train_data.time_splits is not None:  # walk-forward: training grows split by split
         result.train_sizes = np.array(train_sizes, dtype=np.int64)
 

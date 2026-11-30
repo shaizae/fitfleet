@@ -216,6 +216,36 @@ report.roc_curves()                       # classification: {model: (fpr, tpr, a
 report.plot_roc_curves()
 ```
 
+## Is #1 really better? Repeated CV and "tied with #1"
+
+The best score of a run is often within noise of the next few. After `k_folds()` every configuration is
+compared with #1 fold by fold, so you can tell a real difference from a lucky split:
+
+```python
+run.k_folds(5, repeats=3)                 # 3 x 5-fold CV, each repeat with the rows shuffled into new folds
+report = run.experiment_report()          # leaderboard columns p_vs_best and tied_with_best
+report.leaderboard[["model", "accuracy", "p_vs_best", "tied_with_best"]]
+run.filter_by(tied=True)                  # #1 and every configuration tied with it, refitted
+run.filter_by(tied=True, alpha=0.1)       # a smaller gap already counts as worse: fewer results are tied
+```
+
+- `repeats=r` trains every configuration on `r * n_splits` folds; every model still gets the same folds. Each
+  result pools the predictions of every repeat (`result.n_repeats`; `fold_metrics()` gets a `repeat` column),
+  so its metrics are steadier. Needs `shuffle=True`; not for leave-one-out or leave-one-group-out, whose folds
+  never change.
+- The repeats train in parallel: each configuration x repeat is its own task in the pool, so even a run with
+  only a few models keeps every core busy. With `save=` a configuration's repeats stay in one task, because its
+  saved report needs the metrics of all of them.
+- The test is the corrected resampled t-test of Nadeau & Bengio (2003): a paired t-test on the per-fold
+  differences from #1, with the variance enlarged because folds share training rows (the plain t-test calls
+  far too many differences significant). `tied_with_best` is True where `p_vs_best >= alpha` (default 0.05):
+  the folds give no evidence the configuration is worse, so prefer the simplest or fastest of the tied ones.
+- It works with any ranking metric (`experiment_report("mcc")`, `filter_by(C.log_loss, tied=True)`) and with a
+  single k-fold run too, but 5 folds give the test little to go on: `repeats=3` or more is much more reliable.
+- The PDF / HTML experiment report shows how many configurations are tied with #1 in its summary, and the
+  two columns in its leaderboard. A train / test split or `time_series_split()` has no comparable folds: no
+  columns there, and `filter_by(tied=True)` raises.
+
 ## Rank and filter by any metric
 
 `FilteringCriteriaClassification` and `FilteringCriteriaRegression` list every metric fitfleet computes.

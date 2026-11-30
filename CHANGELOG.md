@@ -7,6 +7,16 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## 0.4.0 - unreleased
 
 ### Added
+- Repeated cross-validation: `k_folds(n_splits, repeats=r)` runs the k-fold `r` times, each repeat with the
+  rows shuffled into new folds (the same folds for every model; repeat 1 is the folds `repeats=1` makes). Each
+  result pools every repeat's predictions; `result.n_repeats`, a `repeat` column in `fold_metrics()`, and
+  "rows x repeats" in the reports. Works with groups and halving search; needs `shuffle=True`. The repeats
+  train in parallel (one pool task per configuration x repeat, joined in the parent), except with `save=`.
+- "Tied with #1": after `k_folds()` the experiment leaderboard has `p_vs_best` (corrected resampled t-test of
+  Nadeau & Bengio on the per-fold scores against #1) and `tied_with_best` (`p_vs_best >= alpha`) columns, the
+  text and PDF / HTML reports say how many configurations are tied with #1, and `filter_by(tied=True)` returns
+  #1 with every configuration tied with it. `experiment_report(alpha=)` / `filter_by(alpha=)` set the level
+  (default 0.05). New module `fitfleet.significance`.
 - `set(..., sample_weight=w)`: one non-negative weight per row. Every fit gets its training rows' weights
   (each fold, `refit()`, `score_holdout()`, models saved while training; through a Pipeline they go to the model),
   and every metric is weighted (except `max_error`), per fold too. A model whose `fit()` takes no

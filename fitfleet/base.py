@@ -26,6 +26,7 @@ from fitfleet.metrics import Metric, resolve as resolve_metric
 from fitfleet.schema import ColumnSchema, id_like_columns, to_pandas
 from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features, rank,
                             successive_halving)
+from fitfleet.significance import DEFAULT_ALPHA, compare_to_best
 from fitfleet.target import Target
 from fitfleet.tracking import TrackedTask, current_stage, execution, stage, tracked
 from fitfleet.workers import init_worker, train_k_folds_mc, train_test_split_mc, select_k_best_many
@@ -606,11 +607,27 @@ class BaseML(ABC):
         return successive_halving(evaluate, candidates, lambda n: self._subsample(rows, n, rng, min_groups), len(rows),
                                   min_rows, settings.factor, criteria, n_columns, self.search_log)
 
+    @staticmethod
+    def _join_repeats(parts: list, repeats: int) -> list:
+        """The per-repeat results of a batch (sorted by configuration) joined into one result per
+        configuration, the repeats in order."""
+        joined = []
+        for start in range(0, len(parts), repeats):
+            group = sorted(parts[start:start + repeats], key=lambda r: r.repeat_index)
+            if len({r.candidate_id for r in group}) != 1 or [r.repeat_index for r in group] != list(range(repeats)):
+                raise RuntimeError("repeated k-fold: the repeats of a configuration did not all come back")
+            joined.append(type(group[0]).join_repeats(group))
+        return joined
+
     def _evaluate_batch(self, func, tasks: list, desc: str) -> list:
-        with stage(f"Train batch: {desc}", operation=f"train {len(tasks)} configuration(s) in the process pool",
-                   configurations=len(tasks), processes=self._process_limit):
+        n_configurations = len({td.candidate_id for td in tasks})
+        split = len(tasks) // max(1, n_configurations) if n_configurations < len(tasks) else 1
+        what = f"{n_configurations} configuration(s)" + (f" x {split} repeats" if split > 1 else "")
+        with stage(f"Train batch: {desc}", operation=f"train {what} in the process pool",
+                   configurations=n_configurations, tasks=len(tasks), processes=self._process_limit):
             results = self._run(func, tasks, desc)
-        results.sort(key=lambda r: r.candidate_id)  # arrival order varies; keep runs reproducible
+        # arrival order varies; keep runs reproducible (repeats of a configuration in order)
+        results.sort(key=lambda r: (r.candidate_id, getattr(r, "repeat_index", 0) or 0))
         return results
 
     # ------------------------------------------------------------------ splitting
@@ -657,6 +674,22 @@ class BaseML(ABC):
         for fold, (_, test) in enumerate(splitter.split(np.zeros(n), y, groups)):
             ids[test] = fold
         return ids
+
+    @staticmethod
+    def _repeat_seeds(seed, repeats: int) -> list:
+        """One shuffle seed per repeat: the first is `seed` (so repeats=1 makes the folds it always
+        made), the others are drawn from it."""
+        if repeats == 1 or seed is None:
+            return [seed] * repeats
+        rng = np.random.default_rng(seed)
+        return [seed] + [int(s) for s in rng.integers(2 ** 31 - 1, size=repeats - 1)]
+
+    def _repeated_fold_ids(self, n_splits: int, shuffle: bool, seeds: list, y: np.ndarray,
+                           groups: np.ndarray = None) -> np.ndarray:
+        """Fold id of every row: shape (n_rows,) for one repeat, (repeats, n_rows) for several."""
+        if len(seeds) == 1:
+            return self._fold_ids(n_splits, shuffle, seeds[0], y, groups)
+        return np.stack([self._fold_ids(n_splits, shuffle, s, y, groups) for s in seeds])
 
     @staticmethod
     def _time_series_folds(n_rows: int, n_splits: int, gap: int, test_size: int | None,
@@ -719,8 +752,15 @@ class BaseML(ABC):
 
     @_tracked_run("k_folds", "train and score every configuration with k-fold cross-validation")
     @cleanup_shared_memory
-    def k_folds(self, n_splits: int = 5, shuffle: bool = True, save: SaveSettings | None = None):
+    def k_folds(self, n_splits: int = 5, shuffle: bool = True, save: SaveSettings | None = None,
+                repeats: int = 1):
         """Score every configuration with n_splits-fold cross-validation.
+
+        repeats: run the cross-validation this many times, each time with the rows shuffled into
+        new folds (every model still gets the same folds). Each result pools the predictions of
+        every repeat, so its metrics are steadier, and has repeats * n_splits fold scores, which
+        makes the significance test of experiment_report() and filter_by(tied=True) much more
+        reliable. Needs shuffle=True; costs repeats times the training.
 
         save: a SaveSettings; each configuration's model (fitted on all rows, as refit() does) and
         report are written by its worker as soon as that configuration is scored (see
@@ -733,6 +773,13 @@ class BaseML(ABC):
         if groups is not None and n_splits > self.n_groups:
             raise ValueError(f"n_splits ({n_splits}) can't be more than the number of groups ({self.n_groups})")
         leave_one_out = n_splits == len(self.targets.data)
+        if isinstance(repeats, bool) or not isinstance(repeats, (int, np.integer)) or repeats < 1:
+            raise ValueError("repeats must be a whole number >= 1")
+        if repeats > 1 and not shuffle:
+            raise ValueError("repeats > 1 needs shuffle=True: without shuffling every repeat makes the same folds")
+        if repeats > 1 and (leave_one_out or (groups is not None and n_splits == self.n_groups)):
+            raise ValueError("repeats > 1 needs k_folds: leave-one-out and leave-one-group-out always make "
+                             "the same folds")
         if leave_one_out and self._search.strategy == "halving" and self._feature_search is None:
             raise ValueError("halving search needs k_folds or train_test_split, not leave-one-out")
         self._start_run()
@@ -740,9 +787,11 @@ class BaseML(ABC):
         save_number = count(1)
         X, y = self._share_data()
         seed = self._shared_seed(shuffle, self.random_state)
+        seeds = self._repeat_seeds(seed, repeats)
         # Folds are computed once here, so every model is scored on identical folds.
-        with stage("Compute folds", operation=f"assign every row to one of {n_splits} folds", n_splits=n_splits):
-            folds = self._share(self._fold_ids(n_splits, shuffle, seed, y.array, groups), "folds")
+        what = f"assign every row to one of {n_splits} folds" + (f", {repeats} times" if repeats > 1 else "")
+        with stage("Compute folds", operation=what, n_splits=n_splits, repeats=repeats):
+            folds = self._share(self._repeated_fold_ids(n_splits, shuffle, seeds, y.array, groups), "folds")
         validation = ValidationType.leave_one_out if leave_one_out else ValidationType.k_folds
         preprocessing = self.features.preprocessing
         round_number = count(1)
@@ -750,18 +799,23 @@ class BaseML(ABC):
         def evaluate(candidates, rows, desc):
             round_folds = folds
             if rows is not None:  # halving round: fold ids for these rows only, -1 = row not used
-                ids = np.full(len(y.array), -1, dtype=np.int64)
-                ids[rows] = self._fold_ids(n_splits, shuffle, seed, y.array[rows],
-                                           None if groups is None else groups[rows])
+                ids = np.full(folds.shape, -1, dtype=np.int64)
+                ids[..., rows] = self._repeated_fold_ids(n_splits, shuffle, seeds, y.array[rows],
+                                                         None if groups is None else groups[rows])
                 round_folds = self._share(ids, f"folds{next(round_number)}")
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
                                                          number_of_folds=n_splits, shuffle=shuffle,
                                                          random_state=seed, folds=round_folds,
-                                                         validation=validation)
+                                                         validation=validation, repeats=repeats)
                      for i, c in enumerate(candidates)]
             if rows is None:  # halving rounds on part of the rows are not saved, only the last one
                 for td in tasks:
                     self._set_save(td, save, save_number)
+            if repeats > 1 and all(td.save is None for td in tasks):
+                # one task per configuration x repeat, so the repeats train in parallel; a saving task
+                # keeps every repeat, because its report needs the metrics of all of them
+                tasks = [replace(td, repeat_index=k) for td in tasks for k in range(repeats)]
+                return self._join_repeats(self._evaluate_batch(train_k_folds_mc, tasks, desc), repeats)
             return self._evaluate_batch(train_k_folds_mc, tasks, desc)
 
         self._results = self._execute(evaluate, np.arange(len(y.array)), n_splits)
@@ -1108,7 +1162,8 @@ class BaseML(ABC):
 
     # ------------------------------------------------------------------ results
     def filter_by(self, criteria=None, top: int | None = None, at_least: float | None = None,
-                  at_most: float | None = None, refit: bool = True) -> list:
+                  at_most: float | None = None, refit: bool = True, tied: bool = False,
+                  alpha: float = DEFAULT_ALPHA) -> list:
         """The last run's results chosen by a metric, best first.
 
         criteria: a FilteringCriteriaClassification / FilteringCriteriaRegression member, its name
@@ -1119,6 +1174,10 @@ class BaseML(ABC):
         at_least / at_most: only results whose value is >= at_least / <= at_most (both may be
         given). top: at most this many, the best first (after the bounds). Results the metric can't
         be computed for (e.g. ROC AUC without predict_proba) are left out.
+        tied: the best result and every result statistically tied with it - the folds give no
+        evidence it is worse (corrected resampled t-test at significance level alpha, see
+        fitfleet.significance). k-fold runs only; k_folds(repeats=3) makes the test far more
+        reliable. Combines with at_least / at_most / top, which apply afterwards.
         refit: fit the chosen results' models so they can be used or saved (as refit() does);
         False returns them as they are, which is fast for a large leaderboard."""
         if not self._results:
@@ -1132,19 +1191,28 @@ class BaseML(ABC):
         if not ranked:
             raise ValueError(f"{criteria.name} can't be computed for any result of the last run "
                              f"(e.g. a probability metric needs models with predict_proba)")
+        if tied:
+            _, tied_with_best = compare_to_best(ranked, criteria, alpha)
+            if tied_with_best[0] is None:
+                raise ValueError("tied=True compares results fold by fold, so it needs a k_folds() run "
+                                 "(folds of at least 2 rows); the last run has no folds to compare")
+            ranked = [r for r, t in zip(ranked, tied_with_best) if t]
         if at_least is not None:
             ranked = [r for r in ranked if values[id(r)] >= at_least]
         if at_most is not None:
             ranked = [r for r in ranked if values[id(r)] <= at_most]
         if top is not None:
             ranked = ranked[:top]
-        elif at_least is None and at_most is None and ranked:
+        elif at_least is None and at_most is None and not tied and ranked:
             best = values[id(ranked[0])]
             ranked = [r for r in ranked if values[id(r)] == best]
         return self.refit(ranked) if refit else ranked
 
-    def experiment_report(self, criteria=None, all_params: bool = False):
+    def experiment_report(self, criteria=None, all_params: bool = False, alpha: float = DEFAULT_ALPHA):
         """Summary of every configuration the last run trained (classification or regression).
+
+        alpha: significance level of the comparison with #1. After k_folds() the leaderboard has
+        p_vs_best and tied_with_best columns (see fitfleet.significance).
 
         criteria: metric to rank by (default accuracy / r2): any metric filter_by() takes; when it
         is not one of the results' main metrics it gets its own leaderboard column. Hyper-parameters set with
@@ -1160,7 +1228,7 @@ class BaseML(ABC):
         grid = None if all_params else self._hyper_parameter
         return ExperimentReport(task, self._results, criteria, self.features, grid,
                                 hyper_parameters=self._hyper_parameter, class_names=self.targets.classes,
-                                search_log=self.search_log, execution=self._execution)
+                                search_log=self.search_log, execution=self._execution, alpha=alpha)
 
     # ------------------------------------------------------------------ execution log of the last run
     def _tracker(self):
