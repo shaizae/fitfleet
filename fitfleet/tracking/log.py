@@ -61,7 +61,7 @@ def _seconds(value: float | None) -> str:
 class ExecutionLog:
     """An immutable snapshot of one execution's records (or several, when loaded from a folder of runs)."""
 
-    def __init__(self, records: Iterable[StageRecord], *, finished: bool = True) -> None:
+    def __init__(self, records: Iterable[StageRecord], finished: bool = True) -> None:
         self.records: list[StageRecord] = list(records)
         self.finished = finished
         self._by_id = {r.stage_id: r for r in self.records}
@@ -163,7 +163,7 @@ class ExecutionLog:
         return out
 
     # ------------------------------------------------------------ filtering
-    def filter(self, *, status: str | Status | Iterable[str | Status] | None = None, execution_id: str | None = None,
+    def filter(self, status: str | Status | Iterable[str | Status] | None = None, execution_id: str | None = None,
                stage_name: str | None = None, module: str | None = None,
                level: int | tuple[int | None, int | None] | None = None,
                since: str | datetime.datetime | None = None, until: str | datetime.datetime | None = None,
@@ -336,7 +336,7 @@ class ExecutionLog:
         lines.append(RULE)
         return "\n".join(lines)
 
-    def _tree(self, stage: StageRecord | str | None = None, *, max_depth: int | None = None,
+    def _tree(self, stage: StageRecord | str | None = None, max_depth: int | None = None,
              glyphs: bool | None = None, show_ids: bool = False, reasons: bool = True) -> str:
         """The stage hierarchy with status and duration per stage.
 
@@ -378,7 +378,7 @@ class ExecutionLog:
             out.append(line.rstrip())
         return "\n".join(out)
 
-    def _report(self, details: bool = False, *, glyphs: bool | None = None, max_depth: int | None = None,
+    def _report(self, details: bool = False, glyphs: bool | None = None, max_depth: int | None = None,
                show_ids: bool = False) -> str:
         """The whole execution report as one text: the summary (result, counts, failed / cancelled /
         skipped stages with where and why), then the stage tree. print() it, write it to a file, or

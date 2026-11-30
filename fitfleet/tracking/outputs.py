@@ -74,7 +74,7 @@ class ConsoleOutput(Output):
     Failures show the plain-language reason and where they happened; raw tracebacks only in
     verbose mode (they are always in the log file)."""
 
-    def __init__(self, target: TextIO | Callable[[str], Any] | None = None, *, verbose: bool = False,
+    def __init__(self, target: TextIO | Callable[[str], Any] | None = None, verbose: bool = False,
                  max_level: int | None = None, show_start: bool = True) -> None:
         self.target = target
         self.verbose = verbose

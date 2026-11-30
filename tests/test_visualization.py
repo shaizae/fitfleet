@@ -81,9 +81,15 @@ def snapshot(results):
              None if getattr(r, "_predict_score", None) is None else r._predict_score.copy()) for r in results]
 
 
+def same_metrics(a: dict, b: dict) -> bool:
+    """Equal metric dicts, NaN (a metric that doesn't apply) equal to NaN."""
+    return a.keys() == b.keys() and all(x == y or (np.isnan(x) and np.isnan(y)) for x, y in
+                                        ((a[k], b[k]) for k in a))
+
+
 def assert_same(results, before):
     for r, (metrics, y, pred, proba) in zip(results, before):
-        assert r.metrics == metrics
+        assert same_metrics(r.metrics, metrics)
         np.testing.assert_array_equal(r.target_test, y)
         np.testing.assert_array_equal(r._pred_test, pred)
         if proba is not None:
@@ -415,7 +421,7 @@ def test_experiment_survives_failing_plots_and_pool_stays_usable(monkeypatch):
         assert not run.experiment_report().visualize().succeeded
         assert SharedMemory._shms == {}  # shared memory released as usual
         second = run.k_folds(3)  # the same pool runs again after the failures
-        assert [r.metrics for r in second] == [r.metrics for r in first]
+        assert all(same_metrics(a.metrics, b.metrics) for a, b in zip(second, first))
         assert_same(first, before)
 
 

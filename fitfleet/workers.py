@@ -8,7 +8,7 @@ from sklearn.model_selection import KFold
 from threadpoolctl import threadpool_limits
 
 from fitfleet.utils import force_gc, ValidationType, features_unpackage
-from fitfleet.train_data import TrainData, KFoldsTrainData, build_estimator, full_estimator
+from fitfleet.train_data import TrainData, KFoldsTrainData, build_estimator, fit_weighted, full_estimator
 
 warnings.filterwarnings(
     "ignore",
@@ -83,7 +83,7 @@ def _fit_predict(train_data: TrainData, train_index, test_index, classes=None, f
         x_test = features_unpackage(train_data.features, test_index, train_data.features_index)
 
     y = train_data.target.array
-    estimator.fit(x_train, y[train_index])
+    fit_weighted(estimator, x_train, y[train_index], _weights(train_data, train_index))
     pred = estimator.predict(x_test)
 
     proba = None
@@ -93,6 +93,11 @@ def _fit_predict(train_data: TrainData, train_index, test_index, classes=None, f
         proba = np.zeros((len(test_index), len(classes)))
         proba[:, np.searchsorted(classes, estimator.classes_)] = fold_proba
     return pred, proba, estimator
+
+
+def _weights(train_data: TrainData, rows):
+    """The weights of these rows, or None without weights."""
+    return None if train_data.weights is None else train_data.weights.array[rows]
 
 
 def _restore_n_jobs(estimator, original_model):
@@ -160,7 +165,8 @@ def train_test_split_mc(train_data: TrainData):
     fit_time = time.perf_counter() - start
 
     result = train_data.results_type(clone(train_data.model, safe=False))
-    result.evaluate(train_data.target.array[train_data.test_index], pred, proba)
+    result.evaluate(train_data.target.array[train_data.test_index], pred, proba,
+                    _weights(train_data, train_data.test_index))
     result.validation = ValidationType.train_test_split
     result.fit_time = fit_time
     if save:
@@ -176,16 +182,26 @@ def _fold_splits(train_data: KFoldsTrainData):
         yield from kf.split(np.empty(train_data.target.shape[0]))
         return
     folds = train_data.folds.array
-    order = np.argsort(folds, kind="stable")
     if train_data.time_splits is not None:  # folds = time position of every row; train comes before test
+        order = np.argsort(folds, kind="stable")
         positions = folds[order]
         for bounds in train_data.time_splits:
             train_start, train_stop, test_start, test_stop = np.searchsorted(positions, bounds)
             yield order[train_start:train_stop], order[test_start:test_stop]
         return
+    # k_folds(repeats=): one row of fold ids per repeat; the folds of repeat 1 come first
+    if folds.ndim == 2 and train_data.repeat_index is not None:  # this task runs one repeat only
+        folds = folds[train_data.repeat_index]
+    for ids in (folds if folds.ndim == 2 else [folds]):
+        yield from _k_fold_splits(ids, train_data.number_of_folds)
+
+
+def _k_fold_splits(folds: np.ndarray, number_of_folds: int):
+    """(train, test) row indexes of each fold, from the fold id of every row."""
+    order = np.argsort(folds, kind="stable")
     # rows with fold id -1 (left out of a halving round) sort first and are skipped
-    bounds = np.searchsorted(folds[order], np.arange(train_data.number_of_folds + 1))
-    for k in range(train_data.number_of_folds):
+    bounds = np.searchsorted(folds[order], np.arange(number_of_folds + 1))
+    for k in range(number_of_folds):
         test = order[bounds[k]:bounds[k + 1]]
         train = np.concatenate([order[bounds[0]:bounds[k]], order[bounds[k + 1]:]])
         yield train, test
@@ -197,24 +213,30 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     predictions are concatenated once and scored together."""
     classes = np.unique(train_data.target.array) if _is_classification(train_data) else None
     y = train_data.target.array
-    preds, truths, probas, train_sizes = [], [], [], []
+    preds, truths, probas, train_sizes, weights = [], [], [], [], []
     start = time.perf_counter()
     for train_index, test_index in _fold_splits(train_data):
         train_sizes.append(len(train_index))
         pred, proba, _ = _fit_predict(train_data, train_index, test_index, classes)
         preds.append(pred)
         truths.append(y[test_index])
+        weights.append(_weights(train_data, test_index))
         if proba is not None:
             probas.append(proba)
     fit_time = time.perf_counter() - start
 
     result = train_data.results_type(clone(train_data.model, safe=False))
     result.evaluate(np.concatenate(truths), np.concatenate(preds),
-                    np.concatenate(probas) if probas else None)
+                    np.concatenate(probas) if probas else None,
+                    None if train_data.weights is None else np.concatenate(weights))
     # Measurements for the report: folds are concatenated in order, so fold k is the
     # k-th block of fold_sizes[k] rows of the pooled predictions.
     result.fit_time = fit_time
     result.fold_sizes = np.array([len(t) for t in truths], dtype=np.int64)
+    if train_data.repeat_index is None:
+        result.repeats = train_data.repeats  # fold_sizes lists every repeat's folds, repeat 1 first
+    else:  # one repeat of several: BaseML joins the repeats of this configuration
+        result.repeat_index = train_data.repeat_index
     if train_data.time_splits is not None:  # walk-forward: training grows split by split
         result.train_sizes = np.array(train_sizes, dtype=np.int64)
 
@@ -227,7 +249,9 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     if train_data.save is not None:
         # like refit(): the saved model is fitted on every row (not counted in fit_time)
         estimator = _full_estimator(train_data)
-        estimator.fit(features_unpackage(train_data.features, np.arange(len(y))), y)  # a copy, not a view
+        every_row = np.arange(len(y))
+        fit_weighted(estimator, features_unpackage(train_data.features, every_row), y,  # a copy, not a view
+                     _weights(train_data, every_row))
         _save_finished(result, train_data, estimator)
     return _strip_fitted_model(result, result.model, train_data.features_index, train_data.candidate_id, train_data)
 

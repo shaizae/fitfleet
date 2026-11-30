@@ -82,7 +82,7 @@ footer{{margin-top:36px;font-size:11px;color:{MUTED};border-top:.5px solid {RULE
 """
 
 
-def document(title: str, body: str, *, subtitle: str = "", created: str = "", landscape: bool = True,
+def document(title: str, body: str, subtitle: str = "", created: str = "", landscape: bool = True,
              contents: Iterable[tuple[str, str]] = ()) -> str:
     """A complete HTML page: running header (title, created), title, subtitle, contents, `body`.
 

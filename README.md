@@ -93,6 +93,23 @@ with Classification() as run:
 - `run.groups` returns the group of every row (the labels you passed) as a NumPy array, or `None` without groups.
 - Halving rounds and `feature_selection`'s 10% hold-out pick whole groups too.
 
+## Sample weights: some rows count more
+
+```python
+with Regression() as run:
+    run.set(X, y, models, sample_weight=w)    # one non-negative weight per row
+    run.k_folds(5)
+```
+
+- Every fit gets the weights of its training rows: each fold, `refit()`, `score_holdout()` and models saved while
+  training. Through a Pipeline (preprocessing, encoding) the weights go to the model; those steps fit unweighted.
+- Every metric is weighted by the weights of the rows it scores, per fold too (except `max_error`: the largest
+  error is the same whatever the weights). The reports say "weighted" next to the rows evaluated.
+- A model whose `fit()` takes no `sample_weight` (e.g. `KNeighborsClassifier`) trains unweighted, with a
+  warning; its scores are still weighted.
+- The weights follow the rows: `set(time=)` sorts them, `feature_selection` holds them out with its rows, and
+  halving rounds and groups keep them aligned. `run.sample_weight` returns them.
+
 ## Time series: never train on the future
 
 `time_series_split()` validates walk-forward (scikit-learn's `TimeSeriesSplit`): each split trains on
@@ -178,7 +195,7 @@ run.search_log                                    # what each round trained
   `tol`) are in the results too, and one of them can still top the leaderboard by a tiny, chance margin.
   To get the subset the search settled on, take the best of the step before (`run.search_log` lists the
   steps).
-- Rounds are compared by `select_by` (default accuracy / r2): `run.search("halving", select_by=...)`.
+- Rounds are compared by `select_by` (default accuracy / r2), which takes any metric: `run.search("halving", select_by="roc_auc")`.
 
 ## Experiment report
 
@@ -186,7 +203,7 @@ After a run, summarize every configuration it trained (classification or regress
 
 ```python
 run.k_folds(5)
-report = run.experiment_report()          # ranked by accuracy / r2; or experiment_report("f1"), ("mae"), ...
+report = run.experiment_report()          # ranked by accuracy / r2; or experiment_report("mcc"), ("mae"), ...
 print(report)                             # overview, best configuration, per-model summary, top 10
 report.leaderboard                        # DataFrame: every configuration, best first
 report.summary                            # DataFrame: per model - configurations, best / mean / std / worst, ...
@@ -198,6 +215,74 @@ report.save_report("out", ReportFormat.dual)  # both files, from one rendering o
 report.roc_curves()                       # classification: {model: (fpr, tpr, auc)}, best config per model
 report.plot_roc_curves()
 ```
+
+## Is #1 really better? Repeated CV and "tied with #1"
+
+The best score of a run is often within noise of the next few. After `k_folds()` every configuration is
+compared with #1 fold by fold, so you can tell a real difference from a lucky split:
+
+```python
+run.k_folds(5, repeats=3)                 # 3 x 5-fold CV, each repeat with the rows shuffled into new folds
+report = run.experiment_report()          # leaderboard columns p_vs_best and tied_with_best
+report.leaderboard[["model", "accuracy", "p_vs_best", "tied_with_best"]]
+run.filter_by(tied=True)                  # #1 and every configuration tied with it, refitted
+run.filter_by(tied=True, alpha=0.1)       # a smaller gap already counts as worse: fewer results are tied
+```
+
+- `repeats=r` trains every configuration on `r * n_splits` folds; every model still gets the same folds. Each
+  result pools the predictions of every repeat (`result.n_repeats`; `fold_metrics()` gets a `repeat` column),
+  so its metrics are steadier. Needs `shuffle=True`; not for leave-one-out or leave-one-group-out, whose folds
+  never change.
+- The repeats train in parallel: each configuration x repeat is its own task in the pool, so even a run with
+  only a few models keeps every core busy. With `save=` a configuration's repeats stay in one task, because its
+  saved report needs the metrics of all of them.
+- The test is the corrected resampled t-test of Nadeau & Bengio (2003): a paired t-test on the per-fold
+  differences from #1, with the variance enlarged because folds share training rows (the plain t-test calls
+  far too many differences significant). `tied_with_best` is True where `p_vs_best >= alpha` (default 0.05):
+  the folds give no evidence the configuration is worse, so prefer the simplest or fastest of the tied ones.
+- It works with any ranking metric (`experiment_report("mcc")`, `filter_by(C.log_loss, tied=True)`) and with a
+  single k-fold run too, but 5 folds give the test little to go on: `repeats=3` or more is much more reliable.
+- The PDF / HTML experiment report shows how many configurations are tied with #1 in its summary, and the
+  two columns in its leaderboard. A train / test split or `time_series_split()` has no comparable folds: no
+  columns there, and `filter_by(tied=True)` raises.
+
+## Rank and filter by any metric
+
+`FilteringCriteriaClassification` and `FilteringCriteriaRegression` list every metric fitfleet computes.
+Everything that takes a metric - `filter_by()`, `experiment_report()`, `search(select_by=...)` and
+`score_holdout(criteria=...)` - takes a member, its name, or a `Metric`:
+
+```python
+from fitfleet import FilteringCriteriaClassification as C, Metric
+
+run.filter_by(C.mcc)                                  # the best result by MCC
+run.filter_by(C.roc_auc, top=5)                       # the 5 best by ROC AUC
+run.filter_by(C.log_loss, at_most=0.3)                # every result with log loss <= 0.3
+run.filter_by("balanced_accuracy", at_least=0.8, top=3, refit=False)  # a name works too; no refit is fast
+run.search("halving", select_by=C.roc_auc)            # halving keeps the best by ROC AUC
+run.experiment_report(C.mcc)                          # leaderboard ranked by MCC, with an mcc column
+
+minority_recall = Metric("minority_recall", lambda y, pred, proba, w: ((pred == 1) & (y == 1)).sum() / (y == 1).sum())
+run.filter_by(minority_recall, top=3)                 # your own metric
+```
+
+- Main metrics (on every result, in the leaderboard and in every model report): classification `accuracy`,
+  `precision`, `recall`, `f1`, `roc_auc` (binary), `roc_auc_ovr` (multiclass), `log_loss`; regression `r2`, `mae`,
+  `mse`, `rmse`, `mape`. A main metric that doesn't apply (a binary target for `roc_auc_ovr`, a multiclass one
+  for `roc_auc`, no `predict_proba`, a target of 0 for `mape`)
+  is NaN, and reports show "n/a" with the reason.
+- Classification: `accuracy`, `precision`, `recall`, `f1` (weighted), `balanced_accuracy`, `macro_precision`,
+  `macro_recall`, `macro_f1`, `mcc`, `cohen_kappa`, and with `predict_proba` `roc_auc`, `average_precision`,
+  `brier` (binary), `roc_auc_ovr` (multiclass), `log_loss`. Regression: `r2`, `mae`, `mse`, `rmse`,
+  `explained_variance`, `median_ae`, `max_error`, `mape`. `member.maximize` tells the direction: losses and
+  errors are minimized.
+- `Metric(member)` knows how to compute a built-in metric. `Metric(name, function, maximize=True)` is your own:
+  `function(y_true, y_pred, proba, sample_weight)`; for classification `y` is label-encoded (0, 1, ...) and
+  `proba` (None for a model without `predict_proba`) has one column per class; `sample_weight` is the rows'
+  weights from `set(sample_weight=)`, or None.
+- Metrics are computed from the stored out-of-sample predictions, so nothing is retrained. A result the metric
+  can't be computed for (ROC AUC without `predict_proba`) ranks last and never passes a filter.
+- `filter_by()` without `top` / `at_least` / `at_most` returns the best result (all ties), refitted, as before.
 
 ### Plots and the PDF / HTML reports
 

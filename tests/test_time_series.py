@@ -246,7 +246,7 @@ def test_fold_metrics_have_train_rows_and_trend():
         kfold = run.k_folds(4)[0]
     assert list(folds["train_rows"]) == [24, 48, 72, 96]  # training grows split by split
     assert list(folds["rows"]) == [24] * 4
-    assert set(best.metric_trend()) == {"r2", "mae", "mse", "rmse"}
+    assert set(best.metric_trend()) == {"r2", "mae", "mse", "rmse", "mape"}
     assert "train_rows" not in kfold.fold_metrics() and kfold.metric_trend() is None
 
 

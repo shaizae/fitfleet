@@ -204,5 +204,5 @@ def test_k_folds_warns_and_uses_kfold_when_a_class_is_too_small():
 
 def test_filter_by_rejects_criteria_of_the_other_task(classifier):
     classifier._results = [ClassificationResults(None)]
-    with pytest.raises(ValueError, match="criteria must be one of"):
+    with pytest.raises(ValueError, match="is a regression metric"):
         classifier.filter_by(FilteringCriteriaRegression.r2)

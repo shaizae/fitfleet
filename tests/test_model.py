@@ -39,7 +39,7 @@ def test_round_trip_predicts_original_labels(best_classifier, iris_named, tmp_pa
     pred = model.predict(X)
     assert set(pred) <= set(y.unique())
     assert (pred == y.to_numpy()).mean() > 0.9
-    assert set(model.metrics) == {"accuracy", "precision", "recall", "f1"}
+    assert set(model.metrics) == {"accuracy", "precision", "recall", "f1", "roc_auc", "roc_auc_ovr", "log_loss"}
     assert model.fitfleet_version == fitfleet.__version__
 
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -36,22 +36,6 @@ def leaderboard(ctx: VisualizationContext) -> pd.DataFrame:
     return ctx.leaderboard
 
 
-def score_function(task: str, metric: str) -> Callable[[np.ndarray, np.ndarray], float]:
-    """The metric as computed by the result classes, for re-scoring subsets (e.g. folds)."""
-    from sklearn import metrics as m
-    if task == "classification":
-        weighted = {"average": "weighted", "zero_division": 0}
-        functions = {"accuracy": m.accuracy_score,
-                     "precision": lambda a, b: m.precision_score(a, b, **weighted),
-                     "recall": lambda a, b: m.recall_score(a, b, **weighted),
-                     "f1": lambda a, b: m.f1_score(a, b, **weighted)}
-    else:
-        functions = {"r2": m.r2_score, "mae": m.mean_absolute_error, "mse": m.mean_squared_error,
-                     "rmse": lambda a, b: float(np.sqrt(m.mean_squared_error(a, b)))}
-    need(metric in functions, f"unknown metric {metric!r}")
-    return functions[metric]
-
-
 def fold_scores(ctx: VisualizationContext, view: ResultView) -> np.ndarray | None:
     """The ranking metric on each fold of a k-fold result (folds are stored in order), or None."""
     sizes = view.fold_sizes
@@ -60,9 +44,12 @@ def fold_scores(ctx: VisualizationContext, view: ResultView) -> np.ndarray | Non
     sizes = np.asarray(sizes, dtype=int)
     if len(sizes) < 2 or sizes.sum() != len(view.y_true) or sizes.min() < 2:
         return None
-    score = score_function(ctx.task, ctx.metric)
     bounds = np.concatenate([[0], np.cumsum(sizes)])
-    return np.array([score(view.y_true[a:b], view.y_pred[a:b]) for a, b in zip(bounds[:-1], bounds[1:])])
+    proba, weights = view.proba, view.sample_weight
+    scores = np.array([ctx.metric_score(view.y_true[a:b], view.y_pred[a:b], None if proba is None else proba[a:b],
+                                        sample_weight=None if weights is None else weights[a:b])
+                       for a, b in zip(bounds[:-1], bounds[1:])], dtype=float)
+    return None if np.isnan(scores).all() else scores
 
 
 def parsed_params(board: pd.DataFrame) -> list[dict]:
