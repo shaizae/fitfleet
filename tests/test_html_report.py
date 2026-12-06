@@ -142,7 +142,9 @@ def test_failed_and_skipped_plots_are_listed_like_in_the_pdf(tmp_path):
         VisualizationResult("na", "Missing plot", "Overall Results and Model Comparison", "d", VizStatus.SKIPPED,
                             reason="needs probabilities")])
     page = pdf.build_html(tmp_path / "r.html", viz).read_text(encoding="utf-8")
-    assert "T &lt;script&gt;" in page and "<script>" not in page and "a &lt; b" in page
+    from fitfleet.visualization.html import SCRIPT
+    assert "T &lt;script&gt;" in page and "a &lt; b" in page
+    assert page.count("<script>") == 1 and f"<script>{SCRIPT}</script>" in page  # only fitfleet's own script
     titles = _section_titles(page)
     assert titles == [f"{s.number}. {s.name}" for s in pdf.sections(viz)]
     assert titles[-2:] == ["3. Visualization Index", "4. Errors, Warnings and Missing Visualizations"]

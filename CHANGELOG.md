@@ -7,6 +7,13 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## 0.4.0 - unreleased
 
 ### Added
+- Interactive HTML reports (still one self-contained file, nothing loaded from the network): hover over a
+  plot for the value of the bar, point or cell under the mouse (every plot registers its marks while drawing,
+  `fitfleet.visualization.hover`, and the same PNG as the PDF gets a hover layer); click a column header to
+  sort any table; the experiment leaderboard lists every configuration with a filter box, "Show all" and a
+  "tied with #1 only" switch (the PDF keeps its top `report.top`). `PdfReport.table(..., explorable=True)`;
+  `VisualizationResult.hover`. With `k_folds(repeats=)` the class distribution plot counts every row once,
+  and the confusion matrix says that it counts every row once per repeat.
 - Repeated cross-validation: `k_folds(n_splits, repeats=r)` runs the k-fold `r` times, each repeat with the
   rows shuffled into new folds (the same folds for every model; repeat 1 is the folds `repeats=1` makes). Each
   result pools every repeat's predictions; `result.n_repeats`, a `repeat` column in `fold_metrics()`, and
@@ -70,6 +77,12 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   side of each split - `k_folds` uses `StratifiedGroupKFold` (classification, falling back to `GroupKFold`)
   or `GroupKFold` (regression); `train_test_split`, halving rounds and `feature_selection` pick whole groups;
   new `leave_one_group_out()`, and `run.groups` returns the group of every row. Without groups nothing changes.
+
+### Fixed
+- A hyper-parameter grid with numpy values (`np.logspace(...)`, `np.arange(...)`, `np.True_`): the
+  hyper-parameter sensitivity and two-parameter heatmap plots failed ("zero-size array to reduction
+  operation"), because the grid's `np.float64(0.001)` never matched the leaderboard's `0.001`. Values are now
+  compared by value, and the leaderboard's `params` stores numpy ints and bools as numbers (`5`), not text (`"5"`).
 
 ### Removed
 - The `fitfleet` command line (`fitfleet init / run / predict / log`, `python -m fitfleet`): fitfleet is a

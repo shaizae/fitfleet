@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from fitfleet.visualization import hover
 from fitfleet.visualization.core import Rendered, Visualization, register
 from fitfleet.visualization.plots._common import fmt, leaderboard, need, predictions, short
 from fitfleet.visualization.style import (CATEGORICAL, INK_SECONDARY, SEQUENTIAL, annotate_heatmap, new_figure,
@@ -44,7 +45,9 @@ def _metric_comparison(ctx, _):
     metrics = {}
     for ax, metric in zip(axes, names):
         values = [v.metrics.get(metric, np.nan) for v in views]
-        ax.barh(range(len(views)), values, height=0.6, color=[ctx.color(v.name) for v in views])
+        bars = ax.barh(range(len(views)), values, height=0.6, color=[ctx.color(v.name) for v in views])
+        hover.boxes(bars, [f"{v.name} (rank #{v.rank}): {metric} {fmt(value)}" if v.rank else f"{v.name}: {metric} {fmt(value)}"
+                           for v, value in zip(views, values)])
         for y, value in enumerate(values):
             ax.text(min(value, 1) - 0.01, y, f"{value:.3f}", ha="right", va="center", fontsize=7, color="white")
         if metric == "accuracy" and baseline is not None:
@@ -79,9 +82,12 @@ def _class_distribution(ctx, _):
     need(view.y_true is not None and len(view.y_true), "no evaluated target values")
     codes, counts = np.unique(view.y_true, return_counts=True)
     need(len(codes) <= 60, f"{len(codes)} classes: too many to chart")
+    if view.repeats > 1 and not (counts % view.repeats).any():  # repeated k-fold scores every row once per repeat
+        counts = counts // view.repeats
     fig, ax = new_figure(max(4.5, 0.45 * len(codes) + 2), 3.6)
-    ax.bar(range(len(codes)), counts, width=0.6, color=CATEGORICAL[0])
+    bars = ax.bar(range(len(codes)), counts, width=0.6, color=CATEGORICAL[0])
     total = counts.sum()
+    hover.boxes(bars, [f"class {name}: {c:,} rows ({c / total:.1%})" for name, c in zip(_labels(view, codes), counts)])
     for x, c in enumerate(counts):
         share = c / total  # a small class must not read as "0%"
         label = f"{c:,}\n" + (f"{share:.1%}" if share < 0.1 else f"{share:.0%}")
@@ -122,6 +128,9 @@ def _confusion(ctx, view):
     for ax, matrix, fmt_, title, vmax in ((axes[0], counts, "d", "Counts", None),
                                           (axes[1], rates, ".2f", "Normalized by true class (row = recall)", 1)):
         ax.imshow(matrix, cmap=SEQUENTIAL, vmin=0, vmax=vmax)
+        hover.cells(ax, [[f"true {labels[i]}, predicted {labels[j]}: {counts[i, j]:,} rows, "
+                          f"{fmt(rates[i, j])} of the true {labels[i]}" for j in range(len(codes))]
+                         for i in range(len(codes))])
         if len(codes) <= 15:
             annotate_heatmap(ax, matrix, fmt_ if fmt_ != "d" else ".0f", vmax)
         ax.set_xticks(range(len(codes)), labels, rotation=45 if len(codes) > 4 else 0,
@@ -133,7 +142,9 @@ def _confusion(ctx, view):
         ax.grid(False)
     diagonal = np.diag(rates)
     worst = int(np.nanargmin(diagonal))
-    return Rendered(fig, models=(view.name,), metrics={
+    note = (f"Repeated k-fold: every row is counted once per repeat ({view.repeats} times)."
+            if view.repeats > 1 else "")
+    return Rendered(fig, models=(view.name,), note=note, metrics={
         "accuracy": fmt(view.metrics.get("accuracy", np.nan)),
         "lowest recall": f"{labels[worst]} ({diagonal[worst]:.3f})",
         "rows": int(counts.sum())})
@@ -159,6 +170,9 @@ def _per_class(ctx, _):
     fig, ax = new_figure(5.2, 0.38 * len(codes) + 1.5)
     ax.imshow(matrix, cmap=SEQUENTIAL, vmin=0, vmax=1, aspect="auto")
     annotate_heatmap(ax, matrix, ".3f", 1)
+    names = _labels(view, codes)
+    hover.cells(ax, [[f"class {names[i]} (n={support[i]}): {m} {matrix[i, j]:.4f}"
+                      for j, m in enumerate(["precision", "recall", "F1"])] for i in range(len(codes))])
     ax.set_xticks(range(3), ["precision", "recall", "F1"])
     ax.xaxis.tick_top()
     ax.set_yticks(range(len(codes)), [f"{name} (n={n})" for name, n in zip(_labels(view, codes), support)])
@@ -187,6 +201,9 @@ def _per_class_models(ctx, _):
     matrix = np.vstack([f1_score(v.y_true, v.y_pred, labels=codes, average=None, zero_division=0) for v in views])
     fig, ax = new_figure(max(5, 0.6 * len(codes) + 3), 0.4 * len(views) + 1.6)
     image = ax.imshow(matrix, cmap=SEQUENTIAL, vmin=0, vmax=1, aspect="auto")
+    names = _labels(views[0], codes)
+    hover.cells(ax, [[f"{v.name}, class {names[j]}: F1 {matrix[i, j]:.4f}" for j in range(len(codes))]
+                     for i, v in enumerate(views)])
     if matrix.size <= 300:
         annotate_heatmap(ax, matrix, ".2f", 1)
     ax.set_xticks(range(len(codes)), _labels(views[0], codes), rotation=30 if len(codes) > 6 else 0,
@@ -215,11 +232,15 @@ def _roc_curve(view):
     from sklearn.preprocessing import label_binarize
     classes = view.proba_classes()
     if len(classes) == 2:
-        fpr, tpr, _ = roc_curve(view.y_true, view.proba[:, 1], pos_label=classes[1])
-        return fpr, tpr, auc(fpr, tpr), f"positive class {view.class_name(classes[1])}"
+        fpr, tpr, thresholds = roc_curve(view.y_true, view.proba[:, 1], pos_label=classes[1])
+        return fpr, tpr, auc(fpr, tpr), f"positive class {view.class_name(classes[1])}", thresholds
     y_bin = label_binarize(view.y_true, classes=classes)
-    fpr, tpr, _ = roc_curve(y_bin.ravel(), view.proba.ravel())
-    return fpr, tpr, auc(fpr, tpr), "micro-average"
+    fpr, tpr, thresholds = roc_curve(y_bin.ravel(), view.proba.ravel())
+    return fpr, tpr, auc(fpr, tpr), "micro-average", thresholds
+
+
+def _threshold(t: float) -> str:
+    return "above every score" if not np.isfinite(t) or t > 1 else f"{t:.3f}"
 
 
 def _roc(ctx, _):
@@ -227,8 +248,10 @@ def _roc(ctx, _):
     fig, ax = new_figure(5.6, 5)
     metrics, kind = {}, ""
     for v in views:
-        fpr, tpr, roc_auc, kind = _roc_curve(v)
+        fpr, tpr, roc_auc, kind, thresholds = _roc_curve(v)
         ax.plot(fpr, tpr, color=ctx.color(v.name), label=f"{short(v.name)} (AUC {roc_auc:.3f})")
+        hover.points(ax, fpr, tpr, [f"{v.name}: threshold {_threshold(t)}, false positive rate {a:.3f}, "
+                                    f"true positive rate {b:.3f}" for a, b, t in zip(fpr, tpr, thresholds)])
         metrics[f"{v.name} ROC AUC"] = f"{roc_auc:.4f}"
     reference_line(ax, [0, 1], [0, 1], "chance")
     ax.set(xlim=(0, 1), ylim=(0, 1.01), xlabel="false positive rate", ylabel="true positive rate")
@@ -276,6 +299,9 @@ def _per_class_curves(ctx, kind: str):
         if code in shown:
             ax.plot(x, y, color=CATEGORICAL[i % len(CATEGORICAL)], linewidth=1.5,
                     label=f"{short(name, 16)} ({score:.3f})")
+            axes_names = ("false positive rate", "true positive rate") if kind == "roc" else ("recall", "precision")
+            hover.points(ax, x, y, [f"class {name}: {axes_names[0]} {a:.3f}, {axes_names[1]} {b:.3f}"
+                                    for a, b in zip(x, y)])
     if kind == "roc":
         x, y, _ = roc_curve(y_bin.ravel(), view.proba.ravel())
         ax.plot(x, y, color="#0b0b0b", linewidth=2, label=f"micro-average ({auc(x, y):.3f})")
@@ -321,15 +347,18 @@ def _pr(ctx, _):
         classes = v.proba_classes()
         if len(classes) == 2:
             positive = v.y_true == classes[1]
-            precision, recall, _ = precision_recall_curve(positive, v.proba[:, 1])
+            precision, recall, thresholds = precision_recall_curve(positive, v.proba[:, 1])
             ap = average_precision_score(positive, v.proba[:, 1])
             prevalence, kind = positive.mean(), f"positive class {v.class_name(classes[1])}"
         else:
             y_bin = label_binarize(v.y_true, classes=classes)
-            precision, recall, _ = precision_recall_curve(y_bin.ravel(), v.proba.ravel())
+            precision, recall, thresholds = precision_recall_curve(y_bin.ravel(), v.proba.ravel())
             ap = average_precision_score(y_bin, v.proba, average="micro")
             prevalence, kind = y_bin.mean(), "micro-average"
         ax.plot(recall, precision, color=ctx.color(v.name), label=f"{short(v.name)} (AP {ap:.3f})")
+        thresholds = np.append(thresholds, np.inf)  # the last point (recall 0) has no threshold
+        hover.points(ax, recall, precision, [f"{v.name}: threshold {_threshold(t)}, recall {r:.3f}, precision {q:.3f}"
+                                             for r, q, t in zip(recall, precision, thresholds)])
         metrics[f"{v.name} average precision"] = f"{ap:.4f}"
     reference_line(ax, [0, 1], [prevalence, prevalence], f"no skill ({prevalence:.2f})")
     metrics["no-skill precision (prevalence)"] = f"{prevalence:.4f}"
@@ -371,6 +400,8 @@ def _calibration(ctx, _):
         brier = brier_score_loss(positive, p)
         color = ctx.color(v.name)
         ax.plot(mean_pred, true_rate, "-o", color=color, markersize=4, label=f"{short(v.name)} (Brier {brier:.3f})")
+        hover.points(ax, mean_pred, true_rate, [f"{v.name}: mean predicted {a:.3f}, observed {b:.3f} positives"
+                                                for a, b in zip(mean_pred, true_rate)])
         hist.hist(p, bins=np.linspace(0, 1, 21), histtype="step", color=color, linewidth=1.5)
         metrics[f"{v.name} Brier score"] = f"{brier:.4f}"
     reference_line(ax, [0, 1], [0, 1], "perfectly calibrated")
