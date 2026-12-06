@@ -1,4 +1,6 @@
 """Regression tests for the correctness fixes. Each one fails on the old code."""
+import textwrap
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -163,3 +165,104 @@ def test_regression_filter_by_still_refits():
         reg.train_test_split()
         best, = reg.filter_by(FilteringCriteriaRegression.r2)
     np.testing.assert_allclose(best.model.coef_, [2, 0], atol=1e-9)
+
+
+
+def test_a_finished_run_leaves_other_runs_shared_memory_alone():
+    """Two runs at once (two objects in two threads): the first to finish must release only its
+    own blocks, not the other run's features and target."""
+    from fitfleet.utils import create_shared_memory, run_block_name
+    other = create_shared_memory(np.arange(6.0), run_block_name("otherrun0000", "features"))
+    try:
+        X, y = iris()
+        with Classification() as clf:
+            clf.set(X, y, [LogisticRegression(max_iter=500)])
+            clf.train_test_split()
+            own = clf._run_id
+        assert other.shm.name in SharedMemory._shms
+        assert not [n for n in SharedMemory._shms if n.startswith(run_block_name(own, ""))]
+        np.testing.assert_array_equal(other.array, np.arange(6.0))
+    finally:
+        other.unlink()
+
+
+def test_two_runs_in_threads_both_finish():
+    import threading
+    X, y = iris()
+    errors, scores = [], []
+
+    def run():
+        try:
+            with Classification() as clf:
+                clf.set(X, y, [LogisticRegression(max_iter=500), KNeighborsClassifier()])
+                clf.k_folds(n_splits=3)
+                scores.append(len(clf.results))
+        except Exception as e:  # noqa: BLE001 - reported below
+            errors.append(e)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors
+    assert scores == [2, 2]
+
+
+def _run_python(code: str) -> None:
+    """Run code in a fresh interpreter (imports and module state from this test run don't leak in)."""
+    import subprocess
+    import sys
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+
+
+def test_import_does_not_change_the_users_warning_filters():
+    _run_python(textwrap.dedent("""
+        import warnings
+        import fitfleet, fitfleet.base, fitfleet.workers
+        def sklearn_future(f):
+            return f[0] == "ignore" and f[2] is FutureWarning and f[3] is not None and "sklearn" in f[3].pattern
+        assert not [f for f in warnings.filters if sklearn_future(f)]
+        fitfleet.workers.init_worker()  # the workers still silence them
+        assert [f for f in warnings.filters if sklearn_future(f)]
+    """))
+
+
+def test_import_works_when_cpu_count_is_unknown():
+    _run_python(textwrap.dedent("""
+        import os
+        os.cpu_count = lambda: None
+        from fitfleet.classification import Classification
+        assert Classification._process_limit == 1
+        Classification.process_limit(4)
+        assert Classification._process_limit == 1
+    """))
+
+
+def test_every_third_party_import_is_a_declared_dependency():
+    import ast
+    import sys
+    import tomllib
+    from importlib.metadata import packages_distributions
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    requirements = project["dependencies"] + [r for extra in project.get("optional-dependencies", {}).values()
+                                              for r in extra]
+    declared = {r.split("[")[0].split(">")[0].split("=")[0].split("<")[0].strip().lower().replace("_", "-")
+                for r in requirements}
+    modules = set()
+    for path in (root / "fitfleet").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                modules |= {a.name.split(".")[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                modules.add(node.module.split(".")[0])
+    distributions = packages_distributions()
+    missing = {}
+    for module in modules - set(sys.stdlib_module_names) - {"fitfleet"}:
+        names = {d.lower().replace("_", "-") for d in distributions.get(module, [module])}
+        if not names & declared:
+            missing[module] = sorted(names)
+    assert not missing, f"imported but not declared in pyproject.toml: {missing}"

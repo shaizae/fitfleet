@@ -54,6 +54,44 @@ def test_pop_feature():
     np.testing.assert_array_equal(features.raw_data, expected_remaining.values)
 
 
+
+def test_pop_index_keeps_one_array_for_a_numeric_table():
+    """A numeric table with no steps stores data and raw_data as one array: popping rows must
+    not turn it into two copies (twice the memory)."""
+    features = Features()
+    data = pd.DataFrame({"a": np.arange(20.0), "b": np.arange(20.0, 40.0)})
+    features.load_new_data(data)
+    assert features.data is features.raw_data
+    popped = features.pop_index([0, 5])
+    np.testing.assert_array_equal(popped, data.loc[[0, 5]].values)
+    assert features.data is features.raw_data
+    np.testing.assert_array_equal(features.data, data.drop([0, 5]).values)
+
+
+def test_pop_index_on_a_mixed_table():
+    from fitfleet.schema import ColumnSchema
+    data = pd.DataFrame({"n": np.arange(30.0), "c": ["x", "y", "z"] * 10})
+    features = Features()
+    features.load_new_data(data, ColumnSchema.infer(data))
+    before = features.data.copy()
+    popped = features.pop_index([2, 7])
+    np.testing.assert_array_equal(popped, before[[2, 7]])
+    np.testing.assert_array_equal(features.data, np.delete(before, [2, 7], axis=0))
+    assert features.data is features.raw_data
+
+
+def test_pop_index_after_a_scaler_pops_both_arrays():
+    features = Features()
+    data = pd.DataFrame({"a": np.arange(20.0), "b": np.arange(20.0, 40.0) ** 2})
+    features.load_new_data(data)
+    features.standard_scaler()
+    scaled = features.data.copy()
+    assert features.data is not features.raw_data
+    features.pop_index([3, 4])
+    np.testing.assert_array_equal(features.data, np.delete(scaled, [3, 4], axis=0))
+    np.testing.assert_array_equal(features.raw_data, data.drop([3, 4]).values)
+
+
 def test_iter():
     features = Features()
 

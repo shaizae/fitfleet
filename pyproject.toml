@@ -32,6 +32,8 @@ dependencies = [
     "tqdm>=4.66",
     "matplotlib>=3.9",
     "reportlab>=4.2",
+    "scipy>=1.10",
+    "pillow>=10.0",
 ]
 
 [project.urls]

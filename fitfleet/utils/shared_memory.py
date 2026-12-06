@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import multiprocessing
 import shutil
+import threading
 from functools import wraps
 from multiprocessing import shared_memory
 from pathlib import Path
@@ -24,10 +25,11 @@ class SharedMemory:
     """A numpy array stored in a named shared memory block, owned by this process.
 
     Every instance registers itself in a class-level registry so `cleanup()` can
-    release all blocks at once. Pickling sends only (name, shape, dtype); workers
-    reattach by name, once per process.
+    release a run's blocks (or all of them) at once. Pickling sends only (name, shape,
+    dtype); workers reattach by name, once per process.
     """
     _shms: dict[str, SharedMemory] = {}
+    _lock = threading.Lock()  # runs in other threads register and release blocks too
 
     def __init__(self, memory: shared_memory.SharedMemory, shape: Tuple[Any, ...], dtype: np.dtype, ) -> None:
         """Wrap an already created block and register it; raises if the name is taken."""
@@ -42,27 +44,33 @@ class SharedMemory:
         self.shm.close()
         self.shm.unlink()
 
-        SharedMemory._shms.pop(self.shm.name, None)
+        with SharedMemory._lock:
+            SharedMemory._shms.pop(self.shm.name, None)
 
     @staticmethod
     def add(shm: SharedMemory) -> None:
         """Register a block by name; raises ValueError if the name is already registered."""
-        if shm.shm.name in SharedMemory._shms.keys():
-            raise ValueError(f"{shm.shm.name} is already exists")
-        SharedMemory._shms[shm.shm.name] = shm
+        with SharedMemory._lock:
+            if shm.shm.name in SharedMemory._shms:
+                raise ValueError(f"{shm.shm.name} is already exists")
+            SharedMemory._shms[shm.shm.name] = shm
 
     @staticmethod
     def validate(name: str) -> bool:
         """Whether a block with this name is registered in this process."""
-        return name in list(SharedMemory._shms.keys())
+        return name in SharedMemory._shms
 
     @staticmethod
-    def cleanup() -> None:
-        """Unlink every registered block."""
-        for shm in list(SharedMemory._shms.values()):
+    def cleanup(run_id: str | None = None) -> None:
+        """Unlink the blocks of one run (named by run_block_name), or every registered block
+        when run_id is None. Releasing only the finished run's blocks keeps runs going on at the
+        same time in other threads intact."""
+        prefix = None if run_id is None else run_block_name(run_id, "")
+        with SharedMemory._lock:
+            blocks = [shm for name, shm in SharedMemory._shms.items()
+                      if prefix is None or name.startswith(prefix)]
+        for shm in blocks:
             shm.unlink()
-
-        SharedMemory._shms.clear()
 
     @property
     def array(self) -> np.ndarray:
@@ -186,15 +194,18 @@ def features_unpackage(shared_memory: SharedMemory, index: Sequence[int] | np.nd
 
 
 def cleanup_shared_memory(func: Callable[P, R]) -> Callable[P, R]:
-    """Unlink every registered shared memory block once `func` returns or raises."""
+    """Unlink the run's shared memory blocks once the method `func` returns or raises. The
+    run is the one `self._run_id` names when it ends; other runs' blocks are left alone. A
+    plain function (no `_run_id`) releases every block."""
     @wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        """Call `func`, then release all shared memory blocks."""
+        """Call `func`, then release the blocks of its run."""
         try:
             return func(*args, **kwargs)
-        except Exception as e:
-            raise e
         finally:
-            SharedMemory.cleanup()
+            owner = args[0] if args else None
+            run_id = getattr(owner, "_run_id", None)
+            if run_id is not None or not hasattr(owner, "_run_id"):
+                SharedMemory.cleanup(run_id)
 
     return wrapper

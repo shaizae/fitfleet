@@ -378,3 +378,66 @@ def test_save_report_takes_its_settings_from_the_instance(tmp_path, monkeypatch)
     (path,) = research.save_report(tmp_path, "html")
     assert trained  # the instance's model is what the report trains
     assert "&gt;= 0.42" in path.read_text(encoding="utf-8")  # and its threshold is the one reported
+
+
+# ---------------------------------------------------------------- caching (one computation per state of the data)
+def test_expensive_scores_are_computed_once_per_state_of_the_data(monkeypatch):
+    X, y = crafted_classification()
+    X = X.drop(columns="city")  # numeric only, so the scaler below can run on every column
+    research = FeatureResearch(X, y, model=small_model())
+    calls = []
+    original = FeatureResearch._mutual_info
+    monkeypatch.setattr(FeatureResearch, "_mutual_info", lambda self, frame: calls.append(1) or original(self, frame))
+    first = research.mutual_information()
+    research.report(importance=False)
+    research.high_correlation_pairs(0.9)
+    research.recommend()
+    assert len(calls) == 1  # report, pairs and recommend reuse the first computation
+    research.features.standard_scaler()  # new data: the scores are computed again
+    research.mutual_information()
+    assert len(calls) == 2
+    pd.testing.assert_series_equal(first, FeatureResearch(X, y).mutual_information())
+
+
+def test_cached_results_are_copies():
+    X, y = iris()
+    research = FeatureResearch(X, y)
+    frame, mi = research.X, research.mutual_information()
+    corr, missing = research.correlation_matrix(), research.missing_report()
+    frame.iloc[0, 0] = 1e9
+    mi[:] = -1
+    corr.iloc[:, :] = 0
+    missing["missing"] = 99
+    assert research.X.iloc[0, 0] == X.iloc[0, 0]
+    assert (research.mutual_information() >= 0).all()
+    assert research.correlation_matrix().iloc[0, 0] == 1
+    assert (research.missing_report()["missing"] == 0).all()
+
+
+def test_cache_follows_random_state():
+    X, y = crafted_classification()
+    research = FeatureResearch(X, y, random_state=0)
+    first = research.mutual_information()
+    research.random_state = 1
+    assert not research.mutual_information().equals(first)
+
+
+def test_vif_matches_the_regression_definition():
+    from sklearn.linear_model import LinearRegression
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.normal(size=(300, 5)), columns=list("abcde"))
+    X["f"] = X.a + X.b + rng.normal(scale=0.3, size=300)  # correlated, but not exactly
+    vif = FeatureResearch(X, rng.integers(0, 2, 300)).vif()
+    for col in X.columns:
+        others = X.drop(columns=col)
+        r2 = LinearRegression().fit(others, X[col]).score(others, X[col])
+        assert vif[col] == pytest.approx(1 / (1 - r2), rel=1e-6)
+
+
+def test_vif_with_an_exact_copy_is_infinite():
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.normal(size=(100, 3)), columns=list("abc"))
+    X["a_again"] = X.a  # singular correlation matrix: falls back to the regressions
+    vif = FeatureResearch(X, rng.integers(0, 2, 100)).vif()
+    assert np.isinf(vif["a"]) and np.isinf(vif["a_again"])
+    assert np.isfinite(vif["b"])

@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.metrics import classification_report
 from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
-from sklearn.metrics import roc_curve, auc
+from sklearn.metrics import precision_recall_fscore_support, roc_curve, auc
 from sklearn.preprocessing import label_binarize
 from sklearn.utils.multiclass import unique_labels
 
@@ -19,6 +19,27 @@ from fitfleet.utils.enums import FilteringCriteriaClassification
 
 if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
+
+_C = FilteringCriteriaClassification
+# Built once: evaluate() runs in every worker task.
+_ACCURACY, _ROC_AUC, _ROC_AUC_OVR, _LOG_LOSS = (Metric(_C.accuracy), Metric(_C.roc_auc), Metric(_C.roc_auc_ovr),
+                                                Metric(_C.log_loss))
+
+
+def _weighted_precision_recall_f1(y_true, y_pred, sample_weight) -> tuple[float, float, float]:
+    """Support-weighted precision, recall and F1 from one pass over the labels (the same values as
+    the precision / recall / f1 Metrics, which compute the per-class counts three times). NaN when
+    they can't be computed, as Metric.compute gives."""
+    nan = (math.nan, math.nan, math.nan)
+    if y_true is None or y_pred is None or len(y_true) == 0:
+        return nan
+    try:
+        precision, recall, f1, _ = precision_recall_fscore_support(y_true, y_pred, average="weighted",
+                                                                   zero_division=0, sample_weight=sample_weight)
+    except Exception:  # noqa: BLE001 - as Metric.compute: a metric that can't be computed is NaN
+        return nan
+    return tuple(float(v) if math.isfinite(v) else math.nan for v in (precision, recall, f1))
+
 
 class ClassificationResults(BaseResults):
     """Results of a classifier: accuracy, weighted precision / recall / F1, ROC AUC (binary) or
@@ -123,16 +144,13 @@ class ClassificationResults(BaseResults):
         self._pred_test = y_pred
         self._predict_score = proba
         self._sample_weight = sample_weight
-        c = FilteringCriteriaClassification
-        self._accuracy = Metric(c.accuracy).compute(y_true, y_pred, sample_weight=sample_weight)
-        self._precision = Metric(c.precision).compute(y_true, y_pred, sample_weight=sample_weight)
-        self._recall = Metric(c.recall).compute(y_true, y_pred, sample_weight=sample_weight)
-        self._f1 = Metric(c.f1).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._accuracy = _ACCURACY.compute(y_true, y_pred, sample_weight=sample_weight)
+        self._precision, self._recall, self._f1 = _weighted_precision_recall_f1(y_true, y_pred, sample_weight)
         classes = self._proba_classes()  # None when the proba columns can't be matched to classes
         proba = None if classes is None else proba
-        self._roc_auc = Metric(c.roc_auc).compute(y_true, y_pred, proba, classes, sample_weight)
-        self._roc_auc_ovr = Metric(c.roc_auc_ovr).compute(y_true, y_pred, proba, classes, sample_weight)
-        self._log_loss = Metric(c.log_loss).compute(y_true, y_pred, proba, classes, sample_weight)
+        self._roc_auc = _ROC_AUC.compute(y_true, y_pred, proba, classes, sample_weight)
+        self._roc_auc_ovr = _ROC_AUC_OVR.compute(y_true, y_pred, proba, classes, sample_weight)
+        self._log_loss = _LOG_LOSS.compute(y_true, y_pred, proba, classes, sample_weight)
         self._features_test = None
 
     def plot_confusion_matrix(self, labels: np.ndarray | list | None = None,

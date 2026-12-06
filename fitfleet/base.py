@@ -70,7 +70,7 @@ class BaseML(ABC):
     `sound` (a Sound) plays once when the object goes out of scope - the end of its
     `with` block, or garbage collection - if at least one training run finished.
     """
-    _process_limit: int = max(1, os.cpu_count() // 2)
+    _process_limit: int = max(1, (os.cpu_count() or 1) // 2)  # cpu_count() is None when unknown
     random_state = None
     # Restart each worker after this many tasks (None = never). Restarting re-imports
     # sklearn (~1 s per worker on Windows); only set it if workers leak memory.
@@ -108,6 +108,7 @@ class BaseML(ABC):
         self._group_labels = None  # the group of every row as set() got it, or None
         self._weights = None  # set(sample_weight=): the weight of every row, or None
         self._weights_shared = None  # the weights in shared memory during a run
+        self._run_classes = None  # classification: the class codes, found once per run for every task
         self._time = None  # set(time=...): the time of every row (rows are sorted by it), or None
         self._unsorted_dates: list[str] = []  # date columns whose values are not in row order
         self._holdout = None  # (train rows, hold-out rows) of the last time_series_split(holdout=)
@@ -339,7 +340,7 @@ class BaseML(ABC):
     def process_limit(new_limit: int):
         if new_limit < 1:
             raise ValueError("limit must be greater than 0")
-        BaseML._process_limit = min(new_limit, os.cpu_count())
+        BaseML._process_limit = min(new_limit, os.cpu_count() or 1)
 
     def set_hyper_parameters(self, hyper_parameter: dict[str, list[Any]]):
         """Values to try per parameter name; each applies to the models that have that parameter.
@@ -459,6 +460,9 @@ class BaseML(ABC):
             X = self._share(self._training_features(), "features")
             y = self._share(self.targets.data, "target")
             self._weights_shared = None if self._weights is None else self._share(self._weights, "weights")
+            # every task needs the class list (to align predict_proba columns): find it once here
+            self._run_classes = (np.unique(self.targets.data)
+                                 if getattr(self.results_type, "is_classification", False) else None)
             s.annotate(rows=int(X.shape[0]), columns=int(X.shape[1]) if len(X.shape) > 1 else 1,
                        megabytes=round((X.array.nbytes + y.array.nbytes) / 2 ** 20, 3),
                        weighted=self._weights is not None)
@@ -490,6 +494,13 @@ class BaseML(ABC):
     def _share(self, array: np.ndarray, kind: str) -> SharedMemory:
         return create_shared_memory(array, run_block_name(self._run_id or self._start_run(), kind))
 
+    def _share_folds(self, ids: np.ndarray, name: str) -> tuple[SharedMemory, SharedMemory]:
+        """Fold ids (or time positions) and their stable sort order, both in shared memory. Every
+        task splits the rows from the same ids: sorting them once here spares each task a sort of
+        every row (see workers._fold_splits). `name` is "folds" or "folds<round>"."""
+        order = np.argsort(ids, axis=-1, kind="stable")
+        return self._share(ids, name), self._share(order, name.replace("folds", "order"))
+
     def _training_features(self) -> np.ndarray:
         """Raw features: recorded preprocessing is refitted inside every split."""
         features = self.features.raw_data
@@ -516,6 +527,7 @@ class BaseML(ABC):
         td.preprocessing = preprocessing
         td.candidate_id = candidate_id
         td.weights = self._weights_shared
+        td.classes = self._run_classes
         params = dict(candidate.params or {})
         encoding = params.pop(ENCODING_PARAM, None)
         if self.features.mixed:
@@ -791,22 +803,24 @@ class BaseML(ABC):
         # Folds are computed once here, so every model is scored on identical folds.
         what = f"assign every row to one of {n_splits} folds" + (f", {repeats} times" if repeats > 1 else "")
         with stage("Compute folds", operation=what, n_splits=n_splits, repeats=repeats):
-            folds = self._share(self._repeated_fold_ids(n_splits, shuffle, seeds, y.array, groups), "folds")
+            folds, order = self._share_folds(self._repeated_fold_ids(n_splits, shuffle, seeds, y.array, groups),
+                                             "folds")
         validation = ValidationType.leave_one_out if leave_one_out else ValidationType.k_folds
         preprocessing = self.features.preprocessing
         round_number = count(1)
 
         def evaluate(candidates, rows, desc):
-            round_folds = folds
+            round_folds, round_order = folds, order
             if rows is not None:  # halving round: fold ids for these rows only, -1 = row not used
                 ids = np.full(folds.shape, -1, dtype=np.int64)
                 ids[..., rows] = self._repeated_fold_ids(n_splits, shuffle, seeds, y.array[rows],
                                                          None if groups is None else groups[rows])
-                round_folds = self._share(ids, f"folds{next(round_number)}")
+                round_folds, round_order = self._share_folds(ids, f"folds{next(round_number)}")
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
                                                          number_of_folds=n_splits, shuffle=shuffle,
                                                          random_state=seed, folds=round_folds,
-                                                         validation=validation, repeats=repeats)
+                                                         validation=validation, repeats=repeats,
+                                                         fold_order=round_order)
                      for i, c in enumerate(candidates)]
             if rows is None:  # halving rounds on part of the rows are not saved, only the last one
                 for td in tasks:
@@ -932,21 +946,21 @@ class BaseML(ABC):
             positions = np.full(len(y.array), -1, dtype=np.int64)  # -1 = row not used
             positions[rows], splits = self._time_series_folds(len(rows), n_splits, gap, test_size, max_train_size,
                                                               None if groups is None else groups[rows])
-            return self._share(positions, name), splits
+            return *self._share_folds(positions, name), splits
 
         with stage("Compute folds", operation=f"order rows in time and make {n_splits} walk-forward splits",
                    n_splits=n_splits, holdout_rows=n_rows - len(cv_rows)):
-            folds, time_splits = share_folds(cv_rows, "folds")
+            folds, order, time_splits = share_folds(cv_rows, "folds")
 
         def evaluate(candidates, rows, desc):
-            round_folds, round_splits = folds, time_splits
+            round_folds, round_order, round_splits = folds, order, time_splits
             if rows is not None:  # halving round: the subsample, still in time order
-                round_folds, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
+                round_folds, round_order, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
                                                          number_of_folds=n_splits, shuffle=False,
                                                          random_state=None, folds=round_folds,
                                                          validation=ValidationType.time_series_split,
-                                                         time_splits=round_splits)
+                                                         time_splits=round_splits, fold_order=round_order)
                      for i, c in enumerate(candidates)]
             if rows is None:  # halving rounds on part of the rows are not saved, only the last one
                 for td in tasks:

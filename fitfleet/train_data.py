@@ -153,6 +153,8 @@ class TrainData:
     save: SaveSettings = None  # save the model / report from the worker once trained (None: don't)
     save_name: str = None  # subfolder of save.folder for this configuration
     weights: SharedMemory = None  # weight of every row (set(sample_weight=)), or None
+    # classification: every class code of the target, found once by the run (None: the worker finds it)
+    classes: np.ndarray = None
 
     @property
     def mixed(self) -> bool:
@@ -217,15 +219,19 @@ class KFoldsTrainData(TrainData):
     # run only this repeat's folds (0-based); the parent joins the repeats of a configuration.
     # None: every repeat in this one task
     repeat_index: int = None
+    # np.argsort(folds, axis=-1, kind="stable"), computed once in the parent so no task has to sort
+    # every row again. None: the worker sorts `folds` itself
+    fold_order: SharedMemory = None
 
     @staticmethod
     def set_from_train_data(train_data: TrainData, number_of_folds: int, shuffle: bool,
                             random_state: int, folds: SharedMemory = None,
                             validation: ValidationType = None,
-                            time_splits: np.ndarray = None, repeats: int = 1) -> KFoldsTrainData:
+                            time_splits: np.ndarray = None, repeats: int = 1,
+                            fold_order: SharedMemory = None) -> KFoldsTrainData:
         return KFoldsTrainData(**dict(train_data), number_of_folds=number_of_folds, shuffle=shuffle,
                                random_state=random_state, folds=folds, validation=validation,
-                               time_splits=time_splits, repeats=repeats)
+                               time_splits=time_splits, repeats=repeats, fold_order=fold_order)
 
     def cost(self) -> float:
         repeats = 1 if self.repeat_index is not None else max(1, self.repeats)
