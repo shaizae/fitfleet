@@ -104,6 +104,8 @@ def search():
 
         run.feature_selection(chi2, [2, 3])  # best 2 and best 3 features
         run.k_folds(5)
+        chosen = run.filter_by(FilteringCriteriaClassification.accuracy, refit=False)[0]
+        print("chi2 chose:", chosen.feature_names())  # the column names; None = every column
         run.brute_force_features()  # every subset
         run.search("random", n_iter=10)  # ... but only 10 random combinations
         run.k_folds(5)
@@ -114,9 +116,14 @@ def search():
         run.search("grid")
         run.forward_selection(max_features=3, tol=0.001)  # greedy instead of brute force
         run.k_folds(5)
+        print("forward selection kept", run.filter_by(FilteringCriteriaClassification.f1, refit=False)[0].features_text())
         run.backward_elimination(min_features=2)
         run.k_folds(5)
-        print(run.filter_by(FilteringCriteriaClassification.f1)[0])
+        best = run.filter_by(FilteringCriteriaClassification.f1)[0]
+        print(best)
+        print("features:", best.features_text())  # also the "features" row of best.save_report()
+        # every configuration with its features (the "features" column of the PDF / HTML report too)
+        print(run.experiment_report("f1").leaderboard_table(top=5))
 
 
 # ------------------------------------------------------------------ 3. mixed data
