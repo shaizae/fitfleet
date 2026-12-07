@@ -1043,19 +1043,13 @@ class BaseML(ABC):
             results = rank(self._results, criteria, self.features.n_selectable)[:1]
         train, test = self._holdout
         X, y, weights = self._training_features(), self.targets.data, self._weights
-        preprocessing = self.features.preprocessing
-        n_columns = self.features.n_selectable
-        schema = self.features.schema if self.features.mixed else None
-        columns_in = list(self.features.columns) if self.features.columns is not None else None
         classes = np.unique(y) if self._stratify_labels(y) is not None else None
         scored = []
         with stage("Score hold-out", operation=f"fit {len(results)} configuration(s) on the rows before the "
                                                 f"hold-out and score them on its {len(test)} rows"):
             for result in results:
-                encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
                 model = clone(_unfitted_model(result.model), safe=False)
-                estimator = full_estimator(clone(model, safe=False), preprocessing, result.features_index, n_columns,
-                                           schema, encoding, encoder_options=self._encoder_options())
+                estimator = self._estimator_for(result, clone(model, safe=False))
                 fit_weighted(estimator, X[train], y[train], None if weights is None else weights[train])
                 pred, proba = estimator.predict(X[test]), None
                 if classes is not None and hasattr(estimator, "predict_proba"):
@@ -1067,8 +1061,7 @@ class BaseML(ABC):
                 out.features_index = result.features_index
                 out.candidate_id = result.candidate_id
                 out.categorical_encoding = getattr(result, "categorical_encoding", None)
-                out.feature_columns, out.schema, out.class_names = columns_in, schema, self.targets.classes
-                out._execution = self._execution
+                self._describe_data(out)
                 out.model = estimator
                 scored.append(out)
         return scored
@@ -1200,7 +1193,7 @@ class BaseML(ABC):
             raise ValueError("top must be a whole number >= 1")
         criteria = self._criteria() if criteria is None else self._metric(criteria)
         values = {id(r): criteria.of(r) for r in self._results}
-        ranked = [r for r in rank(self._results, criteria, self.features.n_selectable)
+        ranked = [r for r in rank(self._results, criteria, self.features.n_selectable, values)
                   if not np.isnan(values[id(r)])]
         if not ranked:
             raise ValueError(f"{criteria.name} can't be computed for any result of the last run "
@@ -1271,6 +1264,22 @@ class BaseML(ABC):
         """Write the last run's execution log (summary + stage tree + every stage) as JSON into log_dir; its path."""
         return self._tracker().log()._save_json_log(self._log_dir)
 
+    def _estimator_for(self, result, model):
+        """`model` as the estimator `result` describes: the recorded preprocessing, its feature
+        subset and its categorical encoding in front, ready to fit on raw rows with every column."""
+        encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
+        schema = self.features.schema if self.features.mixed else None
+        return full_estimator(model, self.features.preprocessing, result.features_index, self.features.n_selectable,
+                              schema, encoding, encoder_options=self._encoder_options())
+
+    def _describe_data(self, result) -> None:
+        """Tell a result about the data it was trained on: column names, schema, class names and
+        the run's execution report (its save_report() adds it)."""
+        result.feature_columns = list(self.features.columns) if self.features.columns is not None else None
+        result.schema = self.features.schema if self.features.mixed else None
+        result.class_names = self.targets.classes
+        result._execution = self._execution
+
     def refit(self, results):
         """Fit the model of each result in this process so it can be saved or used.
 
@@ -1280,21 +1289,12 @@ class BaseML(ABC):
         raw rows with all columns, so it can be used on new data as is.
         """
         X, y = self._training_features(), self.targets.data
-        preprocessing = self.features.preprocessing
-        n_columns = self.features.n_selectable
-        schema = self.features.schema if self.features.mixed else None
-        columns_in = list(self.features.columns) if self.features.columns is not None else None
         for result in results:
-            result.feature_columns = columns_in
-            result.schema = schema
-            result.class_names = self.targets.classes
-            result._execution = self._execution  # its save_report() adds the run's execution report
+            self._describe_data(result)
             if is_fitted(result.model):
                 continue
             rows = self._train_index if result.validation == ValidationType.train_test_split else slice(None)
-            encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
-            estimator = full_estimator(result.model, preprocessing, result.features_index, n_columns, schema,
-                                       encoding, encoder_options=self._encoder_options())
+            estimator = self._estimator_for(result, result.model)
             fit_weighted(estimator, X[rows], y[rows], None if self._weights is None else self._weights[rows])
             result.model = estimator
         return results

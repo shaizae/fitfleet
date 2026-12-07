@@ -11,6 +11,13 @@ from fitfleet.visualization.style import INK, INK_SECONDARY, model_markers, new_
 OVERALL = "Overall Results and Model Comparison"
 
 
+def _per_model(frame, column: str, models) -> list[np.ndarray]:
+    """frame[column] of each model's rows, in the order of `models` (empty for a model with no
+    rows): one groupby instead of one filter of the whole frame per model."""
+    groups = {m: g.to_numpy(dtype=float) for m, g in frame.groupby("model", sort=False)[column]}
+    return [groups.get(m, np.empty(0)) for m in models]
+
+
 # ---------------------------------------------------------------- ranking
 def _ranking(ctx, _):
     board = leaderboard(ctx)
@@ -18,8 +25,7 @@ def _ranking(ctx, _):
     models = ctx.models
     fig, ax = new_figure(7.5, 0.45 * len(models) + 1.4)
     metrics = {}
-    for y, model in enumerate(models):
-        values = board.loc[board["model"] == model, metric].to_numpy(dtype=float)
+    for y, (model, values) in enumerate(zip(models, _per_model(board, metric, models))):
         best = best_of(values, ctx.maximize)
         color = ctx.color(model)
         ax.plot([np.nanmin(values), np.nanmax(values)], [y, y], color=color, linewidth=2, alpha=0.35,
@@ -49,7 +55,7 @@ register(Visualization(
 def _config_distribution(ctx, _):
     board = leaderboard(ctx)
     metric, models = ctx.metric, ctx.models
-    groups = [board.loc[board["model"] == m, metric].to_numpy(dtype=float) for m in models]
+    groups = _per_model(board, metric, models)
     need(max(len(g) for g in groups) >= 2, "every model has a single configuration: no distribution to show")
     fig, ax = new_figure(7.5, 0.55 * len(models) + 1.5)
     box = ax.boxplot(groups, orientation="horizontal", widths=0.5, patch_artist=True, showfliers=False,
@@ -258,9 +264,10 @@ def _n_features(ctx, _):
     metric = ctx.metric
     fig, ax = new_figure(7, 4.2)
     metrics = {}
+    by_model = dict(tuple(board.groupby("model", sort=False)))
     for model in ctx.models:
-        mine = board[board["model"] == model]
-        if mine.empty:
+        mine = by_model.get(model)
+        if mine is None:
             continue
         color = ctx.color(model)
         ax.scatter(mine["n_features"], mine[metric], s=10, color=color, alpha=0.25, linewidths=0)
@@ -296,8 +303,9 @@ def _timed(ctx):
 
 def _runtime(ctx, _):
     frame = _timed(ctx)
-    models = [m for m in ctx.models if (frame["model"] == m).any()]
-    groups = [frame.loc[frame["model"] == m, "fit_time"].to_numpy(dtype=float) for m in models]
+    present = set(frame["model"])
+    models = [m for m in ctx.models if m in present]
+    groups = _per_model(frame, "fit_time", models)
     fig, ax = new_figure(7.5, 0.55 * len(models) + 1.5)
     box = ax.boxplot(groups, orientation="horizontal", widths=0.5, patch_artist=True, showfliers=False,
                      medianprops={"color": INK, "linewidth": 1.2})
@@ -329,11 +337,12 @@ register(Visualization(
 def _cost(ctx, _):
     frame = _timed(ctx)
     metric = ctx.metric
-    models = [m for m in ctx.models if (frame["model"] == m).any()]
+    by_model = dict(tuple(frame.groupby("model", sort=False)))
+    models = [m for m in ctx.models if m in by_model]
     markers = model_markers(ctx.models)
     fig, ax = new_figure(7, 4.5)
     for model in models:
-        mine = frame[frame["model"] == model]
+        mine = by_model[model]
         ax.scatter(mine["fit_time"], mine[metric], s=22, color=ctx.color(model), marker=markers[model],
                    alpha=0.8, edgecolors="white", linewidths=0.5, label=short(model), zorder=3)
     ordered = frame.sort_values(["fit_time", metric], ascending=[True, not ctx.maximize])

@@ -28,8 +28,11 @@ def _query_frame(cursor, query: str, params) -> DataFrame:
     frame = DataFrame(cursor.fetchall(), columns=[column.name for column in cursor.description])
     for name in frame.columns:
         column = frame[name]
-        if column.dtype == object and len(column.dropna()) and \
-                all(isinstance(v, Decimal) for v in column.dropna()):
+        if column.dtype != object:
+            continue
+        # a Postgres column has one type: its first value tells whether it is numeric (Decimal)
+        first = column.first_valid_index()
+        if first is not None and isinstance(column[first], Decimal):
             frame[name] = pd_to_numeric(column)
     return frame
 

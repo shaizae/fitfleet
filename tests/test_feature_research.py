@@ -185,6 +185,26 @@ def test_high_correlation_pairs_empty():
     assert list(pairs.columns) == ["feature_a", "feature_b", "correlation", "drop"]
 
 
+def test_high_correlation_pairs_matches_every_pair_checked_one_by_one():
+    """The vectorized pairs equal the pair-by-pair definition, NaN correlations (a constant
+    column) left out, strongest first."""
+    from sklearn.datasets import load_breast_cancer
+    X, y = load_breast_cancer(return_X_y=True, as_frame=True)
+    X = X.iloc[:, :12].assign(constant=1.0)
+    research = FeatureResearch(X, y)
+    corr, mi = research.correlation_matrix(), research.mutual_information()
+    expected = []
+    for i, a in enumerate(corr.columns):
+        for b in corr.columns[i + 1:]:
+            value = corr.loc[a, b]
+            if pd.notna(value) and abs(value) >= 0.8:
+                expected.append((a, b, value, b if mi[a] >= mi[b] else a))
+    expected.sort(key=lambda row: -abs(row[2]))
+    pairs = research.high_correlation_pairs(0.8)
+    assert len(expected) > 5
+    assert list(pairs.itertuples(index=False, name=None)) == expected
+
+
 def test_vif():
     X, y = crafted_classification()
     vif = FeatureResearch(X.drop(columns="constant"), y).vif()

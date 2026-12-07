@@ -144,6 +144,19 @@ def test_filter_by_custom_metric(run):
     assert values == sorted(values, reverse=True)
 
 
+def test_filter_by_computes_a_custom_metric_once_per_result(run):
+    """filter_by ranks with the values it already computed: a custom metric (no cached value
+    in the results) runs once per result, not again inside rank()."""
+    calls = []
+
+    def errors(y, pred, proba, w):
+        calls.append(1)
+        return float((y != pred).sum())
+
+    run.filter_by(Metric("errors", errors, maximize=False), top=3, refit=False)
+    assert len(calls) == len(run.results)
+
+
 def test_filter_by_errors(run):
     with pytest.raises(ValueError, match="top"):
         run.filter_by(C.mcc, top=0)

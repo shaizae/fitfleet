@@ -109,20 +109,30 @@ def score(result: BaseResults, criteria: Metric | FilteringCriteriaClassificatio
     """Higher is better, whatever the metric; a result it can't be computed for scores -inf (ranks last)."""
     if not isinstance(criteria, Metric):
         criteria = Metric(criteria)
-    value = criteria.of(result)
+    return _oriented(criteria.of(result), criteria)
+
+
+def _oriented(value: float, criteria: Metric) -> float:
+    """A metric value turned into "higher is better"; NaN (can't be computed) becomes -inf."""
     if math.isnan(value):
         return -math.inf
     return value if criteria.maximize else -value
 
 
-def rank(results: list[BaseResults], criteria: Metric,
-         n_columns: int) -> list[BaseResults]:
-    """Best first; ties go to the configuration with fewer features (the simpler model)."""
+def rank(results: list[BaseResults], criteria: Metric, n_columns: int,
+         values: dict[int, float] | None = None) -> list[BaseResults]:
+    """Best first; ties go to the configuration with fewer features (the simpler model).
+
+    values: the metric of each result, keyed by id(result), when the caller has computed it
+    already (a custom metric is otherwise computed again for every result)."""
+    if not isinstance(criteria, Metric):
+        criteria = Metric(criteria)
 
     def key(r: BaseResults) -> tuple[float, int]:
         """Sort key: negated score, then number of features (None = all `n_columns`)."""
         n = len(r.features_index) if r.features_index is not None else n_columns
-        return -score(r, criteria), n
+        value = criteria.of(r) if values is None else values[id(r)]
+        return -_oriented(value, criteria), n
 
     return sorted(results, key=key)
 

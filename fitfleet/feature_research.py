@@ -400,15 +400,15 @@ class FeatureResearch:
         corr = self.correlation_matrix(method)
         mi = self.mutual_information()
         cols = corr.columns
-        rows = []
-        for i in range(len(cols)):
-            for j in range(i + 1, len(cols)):
-                value = corr.iat[i, j]
-                if pd.notna(value) and abs(value) >= threshold:
-                    a, b = cols[i], cols[j]
-                    rows.append({"feature_a": a, "feature_b": b, "correlation": value,
-                                 "drop": b if mi[a] >= mi[b] else a})
-        table = pd.DataFrame(rows, columns=["feature_a", "feature_b", "correlation", "drop"])
+        values = corr.to_numpy()
+        i, j = np.triu_indices(len(cols), k=1)  # every pair once, in the order a double loop gives
+        pair = values[i, j]
+        keep = ~np.isnan(pair) & (np.abs(pair) >= threshold)
+        a, b = cols[i[keep]], cols[j[keep]]
+        mi_a, mi_b = mi.reindex(a).to_numpy(), mi.reindex(b).to_numpy()
+        table = pd.DataFrame({"feature_a": a, "feature_b": b, "correlation": pair[keep],
+                              "drop": np.where(mi_a >= mi_b, b, a)},
+                             columns=["feature_a", "feature_b", "correlation", "drop"])
         return table.reindex(table["correlation"].abs().sort_values(ascending=False).index).reset_index(drop=True)
 
     def vif(self) -> pd.Series:

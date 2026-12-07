@@ -26,6 +26,7 @@ replace or hide the application's exception.
 """
 from __future__ import annotations
 
+import collections
 import contextvars
 import datetime
 import functools
@@ -415,7 +416,7 @@ class ExecutionTracker:
         self._lock = threading.RLock()
         self._records: dict[str, StageRecord] = {}
         self._children: dict[str | None, list[str]] = {}
-        self._pending: dict[tuple[str | None, str], list[StageRecord]] = {}  # plan(): (parent, name) -> records
+        self._pending: dict[tuple[str | None, str], collections.deque[StageRecord]] = {}  # plan(): (parent, name) -> records
         self._counter = itertools.count(0)
         self._outputs: list[Output] = []
         self.output_errors: list[str] = []
@@ -571,7 +572,7 @@ class ExecutionTracker:
         records = [self._new_record(name, parent_id, module=module) for name in names]
         with self._lock:
             for record in records:
-                self._pending.setdefault((parent_id, record.stage_name), []).append(record)
+                self._pending.setdefault((parent_id, record.stage_name), collections.deque()).append(record)
         return records
 
     def skip(self, name: str, reason: str, parent: str | None = None, module: str = "") -> StageRecord:
@@ -629,7 +630,7 @@ class ExecutionTracker:
         with self._lock:
             queue = self._pending.get((parent_id, name))
             while queue:
-                record = queue.pop(0)
+                record = queue.popleft()
                 if record.status is Status.PENDING:
                     return record
         return None
