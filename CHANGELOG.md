@@ -70,6 +70,11 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   side of each split - `k_folds` uses `StratifiedGroupKFold` (classification, falling back to `GroupKFold`)
   or `GroupKFold` (regression); `train_test_split`, halving rounds and `feature_selection` pick whole groups;
   new `leave_one_group_out()`, and `run.groups` returns the group of every row. Without groups nothing changes.
+- The features each configuration used are named in the reports: a `features` column in the experiment
+  report's top-configurations table (PDF / HTML and `leaderboard_table()`), and a `features` row in each
+  result's own report, including reports saved while training. In code: `result.feature_names()` (None = every
+  column) and `result.features_text()`. Columns are named while feature indexes are input columns; after
+  `polynomial_features` they are `x<index>`.
 
 ### Removed
 - The `fitfleet` command line (`fitfleet init / run / predict / log`, `python -m fitfleet`): fitfleet is a

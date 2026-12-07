@@ -588,6 +588,8 @@ class BaseML(ABC):
                     else f"{self._search.strategy} search")
         with stage(f"Search ({strategy})", operation=f"choose and train configurations: {strategy}") as s:
             results = self._execute_search(evaluate, rows, n_splits, min_steps)
+            for result in results:  # so a result's own report can name its features without refit()
+                self._describe_data(result)
             s.annotate(configurations_trained=len(results), rounds=len(self.search_log) or 1)
             return results
 
@@ -1276,6 +1278,7 @@ class BaseML(ABC):
         """Tell a result about the data it was trained on: column names, schema, class names and
         the run's execution report (its save_report() adds it)."""
         result.feature_columns = list(self.features.columns) if self.features.columns is not None else None
+        result.n_columns = self.features.n_selectable
         result.schema = self.features.schema if self.features.mixed else None
         result.class_names = self.targets.classes
         result._execution = self._execution

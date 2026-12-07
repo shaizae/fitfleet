@@ -123,7 +123,9 @@ def _write_saved(result, train_data: TrainData, save) -> None:
     from pathlib import Path
 
     from fitfleet.visualization.core import safe_call
+    result.features_index = train_data.features_index  # the report names them (set again when shipped back)
     result.feature_columns = save.feature_columns
+    result.n_columns = save.n_columns
     result.class_names = save.class_names
     result.schema = train_data.schema if train_data.mixed else None
     folder = Path(save.folder) / train_data.save_name

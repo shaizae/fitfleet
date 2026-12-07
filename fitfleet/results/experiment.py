@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from fitfleet.features import Features
     from fitfleet.results.base import BaseResults
 
+FEATURES_WIDTH = 60  # characters of a configuration's feature list in a report table
+
 
 def _n_selectable(features) -> int:
     """How many columns feature indexes choose from (original columns of a mixed table)."""
@@ -265,9 +267,16 @@ class ExperimentReport:
         return table.to_string(float_format=lambda v: f"{v:.4f}")
 
     def leaderboard_table(self, top: int = 10) -> str:
-        """The `top` best configurations as text, without the features column."""
-        board = self.leaderboard.head(top).drop(columns=["features"])
+        """The `top` best configurations as text; long feature lists are shortened."""
+        board = self._shortened_features(self.leaderboard.head(top))
         return board.to_string(float_format=lambda v: f"{v:.4f}")
+
+    @staticmethod
+    def _shortened_features(board: pd.DataFrame, width: int = FEATURES_WIDTH) -> pd.DataFrame:
+        """The board with each features list cut to `width` characters, for a table cell (the
+        full list stays in .leaderboard)."""
+        return board.assign(features=[textwrap.shorten(str(f), width, placeholder=" ...")
+                                      for f in board["features"]])
 
     def __str__(self) -> str:
         """The overview, the per-model summary and the top 10 configurations."""
@@ -388,7 +397,7 @@ class ExperimentReport:
             pdf.table(section, extras)
             pdf.bullets(section, [f"{m}: {METRIC_INFO[m]}" for m in extras.columns if m in METRIC_INFO])
         pdf.heading(section, f"Top {min(top, self.n_configurations)} configurations")
-        board = self.leaderboard.drop(columns=["features"]).rename_axis("rank")
+        board = self._shortened_features(self.leaderboard).rename_axis("rank")
         if self.fit_times.notna().any():
             board = board.assign(fit_time_s=self.fit_times)
         pdf.table(section, board, max_rows=top)
