@@ -122,8 +122,12 @@ def search():
         best = run.filter_by(FilteringCriteriaClassification.f1)[0]
         print(best)
         print("features:", best.features_text())  # also the "features" row of best.save_report()
-        # every configuration with its features (the "features" column of the PDF / HTML report too)
-        print(run.experiment_report("f1").leaderboard_table(top=5))
+        report = run.experiment_report("f1")
+        print(report.leaderboard_table(top=5))  # every configuration with the features it used
+        # the same in the reports: a "features" column in the experiment report's top-configurations
+        # table, and a "features" row in the Executive Summary of the best model's own report
+        print(report.save_report(OUT / "feature_selection", ReportFormat.dual))
+        print(best.save_report(OUT / "feature_selection", ReportFormat.dual))
 
 
 # ------------------------------------------------------------------ 3. mixed data
