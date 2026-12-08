@@ -63,6 +63,33 @@ def frame_rows(frame: pd.DataFrame, index: bool, digits: int) -> tuple[list[str]
     return columns, rows
 
 
+CELL_PADDING = 8  # LEFTPADDING + RIGHTPADDING of a table cell (see _table_style)
+
+
+def _column_widths(columns: list[str], rows: list[list[str]], styles, width: float) -> list[float]:
+    """Widths of a table's columns. Every column gets at least the width of its longest word, so
+    numbers and headers never break mid-word; the space left is shared by text length, so a long
+    text column (a feature list) takes it and wraps between words. When even the words don't fit,
+    every column is sized by text length alone."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    def widest_word(text: str, style) -> float:
+        return max((stringWidth(w, style.fontName, style.fontSize) for w in str(text).split()), default=0.0)
+
+    # Headers are bold (wider glyphs): weight them up so "mean_f1" doesn't wrap as "mean_f / 1".
+    lengths = [max([round(len(columns[i]) * 1.2)] + [len(r[i]) for r in rows]) for i in range(len(columns))]
+    weights = [min(max(n, 4), 48) for n in lengths]
+    least = [max([widest_word(columns[i], styles["cellhead"])] + [widest_word(r[i], styles["cell"]) for r in rows])
+             + CELL_PADDING + 1 for i in range(len(columns))]
+    spare = width - sum(least)
+    if spare < 0:
+        return [width * w / sum(weights) for w in weights]
+    # the spare space goes to the columns whose text is longer than their narrowest width
+    extra = [max(w * width / sum(weights) - m, 0.0) for w, m in zip(weights, least)]
+    scale = spare / sum(extra) if sum(extra) else 0.0
+    return [m + e * scale for m, e in zip(least, extra)]
+
+
 def figure_meta(result, identifiers: dict[str, str]) -> str:
     """The line under a figure's title: its id and the model(s) it shows."""
     models = [f"{m} ({identifiers[m]})" if m in identifiers else m for m in result.models]
@@ -337,10 +364,7 @@ class PdfReport:
         from reportlab.platypus import Paragraph, Table
 
         columns, rows = frame_rows(frame, index, digits)
-        # Headers are bold (wider glyphs): weight them up so "mean_f1" doesn't wrap as "mean_f / 1".
-        lengths = [max([round(len(columns[i]) * 1.2)] + [len(r[i]) for r in rows]) for i in range(len(columns))]
-        weights = [min(max(n, 4), 48) for n in lengths]
-        widths = [width * w / sum(weights) for w in weights]
+        widths = _column_widths(columns, rows, styles, width)
         data = [[Paragraph(_text(c), styles["cellhead"]) for c in columns]]
         data += [[Paragraph(_text(v), styles["cell"]) for v in r] for r in rows]
         table = Table(data, colWidths=widths, repeatRows=1, hAlign="LEFT")

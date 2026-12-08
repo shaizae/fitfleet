@@ -125,13 +125,36 @@ class FeatureResearch:
 
         self.targets = Target(encode=self.is_classification)
         self.targets.load_new_data(y.to_numpy(copy=True))
+        self._cache: dict = {}
+        self._cache_key: tuple | None = None
+
+    # ------------------------------------------------------------------ cache
+    def _cached(self, name: str, compute):
+        """compute() once per state of the data: every step on `features` (a scaler, new data)
+        replaces `features.data`, which empties the cache. Callers must not modify the value."""
+        key = (id(self.features.data), id(self.targets.data), self.random_state, self.task)
+        if key != self._cache_key:
+            # keep the arrays themselves too, so their ids can't be reused while the key is live
+            self._cache = {"_arrays": (self.features.data, self.targets.data)}
+            self._cache_key = key
+        if name not in self._cache:
+            self._cache[name] = compute()
+        return self._cache[name]
 
     # ------------------------------------------------------------------ data
     @property
     def X(self) -> pd.DataFrame:
         """The current `features.data` as a DataFrame with the original column names and types.
         After a step that changes the number of columns (polynomial_features) the columns are
-        named x0, x1, ... and keep the types numpy gives them."""
+        named x0, x1, ... and keep the types numpy gives them. A copy: change it freely."""
+        return self._frame.copy()
+
+    @property
+    def _frame(self) -> pd.DataFrame:
+        """X, built once per state of the data (shared: never modify it)."""
+        return self._cached("frame", self._build_frame)
+
+    def _build_frame(self) -> pd.DataFrame:
         data = self.features.data
         columns = list(self.features.columns)
         if data.shape[1] != len(columns):
@@ -150,7 +173,10 @@ class FeatureResearch:
     def _numeric(self) -> pd.DataFrame:
         """Numeric columns as floats, missing values filled with the column median
         (a column with no values at all is filled with 0)."""
-        numeric = self.X.select_dtypes(include=["number", "bool"]).astype(float)
+        return self._cached("numeric", self._build_numeric)
+
+    def _build_numeric(self) -> pd.DataFrame:
+        numeric = self._frame.select_dtypes(include=["number", "bool"]).astype(float)
         return numeric.fillna(numeric.median()).fillna(0.0)
 
     @property
@@ -160,7 +186,10 @@ class FeatureResearch:
         categories / text as integer codes (missing = -1) and dates as days since 1970 (missing =
         median). Tree models (the default) read codes fine; mutual information is told which
         columns are codes."""
-        X = self.X
+        return self._cached("model_frame", self._build_model_frame)
+
+    def _build_model_frame(self) -> pd.DataFrame:
+        X = self._frame
         numeric = self._numeric
         out = {}
         for c in X.columns:
@@ -179,7 +208,10 @@ class FeatureResearch:
     @property
     def code_features(self) -> list[str]:
         """Columns the model-based methods see as integer codes (categories / text)."""
-        X = self.X
+        return list(self._cached("code_features", self._build_code_features))
+
+    def _build_code_features(self) -> list[str]:
+        X = self._frame
         numeric = set(self._numeric.columns)
         return [c for c in X.columns if c not in numeric and not (
             pd.api.types.is_datetime64_any_dtype(X[c]) or pd.api.types.is_timedelta64_dtype(X[c]))]
@@ -199,9 +231,8 @@ class FeatureResearch:
     @property
     def skipped(self) -> list[str]:
         """Columns the statistical methods leave out (not numeric)."""
-        X = self.X
-        numeric = set(X.select_dtypes(include=["number", "bool"]).columns)
-        return [c for c in X.columns if c not in numeric]
+        numeric = set(self.numeric_features)
+        return [c for c in self._frame.columns if c not in numeric]
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -222,12 +253,13 @@ class FeatureResearch:
     @property
     def numeric_features(self) -> list[str]:
         """The numeric columns the statistical methods use."""
-        return list(self.X.select_dtypes(include=["number", "bool"]).columns)
+        return list(self._frame.select_dtypes(include=["number", "bool"]).columns)
 
     def _require_numeric(self) -> pd.DataFrame:
-        if self._numeric.shape[1] == 0:
+        numeric = self._numeric
+        if numeric.shape[1] == 0:
             raise ValueError("X has no numeric columns: encode the categorical ones first")
-        return self._numeric
+        return numeric
 
     def _splitter(self):
         if self.is_classification and self.y.value_counts().min() >= self.cv:
@@ -265,7 +297,10 @@ class FeatureResearch:
     # ------------------------------------------------------------- data quality
     def missing_report(self) -> pd.DataFrame:
         """Missing values per column, most missing first."""
-        X = self.X
+        return self._cached("missing_report", self._build_missing_report).copy()
+
+    def _build_missing_report(self) -> pd.DataFrame:
+        X = self._frame
         count = X.isna().sum()
         return pd.DataFrame({"missing": count, "missing_pct": count / len(X) * 100}).sort_values(
             "missing", ascending=False)
@@ -275,7 +310,7 @@ class FeatureResearch:
         (1.0 = constant, 0.99 = quasi-constant). Missing values count as a value."""
         if not 0 < min_share <= 1:
             raise ValueError("min_share must be in (0, 1]")
-        X = self.X
+        X = self._frame
         rows = {}
         for col in X.columns:
             counts = X[col].value_counts(dropna=False)
@@ -287,7 +322,10 @@ class FeatureResearch:
     def cardinality(self, id_ratio: float = 0.95) -> pd.DataFrame:
         """Distinct values per column. `id_like` flags non-float columns where almost every row is
         unique (customer ids, row numbers, timestamps): they rarely generalize."""
-        X = self.X
+        return self._cached(("cardinality", id_ratio), lambda: self._build_cardinality(id_ratio)).copy()
+
+    def _build_cardinality(self, id_ratio: float) -> pd.DataFrame:
+        X = self._frame
         n_unique = X.nunique(dropna=True)
         ratio = n_unique / len(X)
         id_like = [(ratio[c] >= id_ratio) and not pd.api.types.is_float_dtype(X[c]) for c in X.columns]
@@ -297,7 +335,7 @@ class FeatureResearch:
     def distribution_summary(self) -> pd.DataFrame:
         """Skew, kurtosis and share of IQR outliers (outside Q1 - 1.5 IQR .. Q3 + 1.5 IQR) per numeric column.
         |skew| > 1 usually means a log / power transform is worth trying."""
-        X = self.X.select_dtypes(include=["number", "bool"]).astype(float)
+        X = self._frame.select_dtypes(include=["number", "bool"]).astype(float)
         q1, q3 = X.quantile(0.25), X.quantile(0.75)
         iqr = q3 - q1
         outliers = ((X < q1 - 1.5 * iqr) | (X > q3 + 1.5 * iqr)).sum()
@@ -323,6 +361,9 @@ class FeatureResearch:
         """Mutual information between each feature and the target, highest first.
         0 = independent; also catches non-linear relations the F-test misses. Categorical / text
         columns are included (as categories), dates as days since 1970."""
+        return self._cached("mutual_information", self._build_mutual_information).copy()
+
+    def _build_mutual_information(self) -> pd.Series:
         X = self._require_model_frame()
         mi = self._mutual_info(X)
         return pd.Series(mi, index=X.columns, name="mutual_information").sort_values(ascending=False)
@@ -349,7 +390,8 @@ class FeatureResearch:
     def correlation_matrix(self, method: str = "spearman") -> pd.DataFrame:
         """Feature-to-feature correlation ("pearson", "spearman" or "kendall"), on the raw values
         (missing values are skipped pairwise, not filled)."""
-        return self.X.select_dtypes(include=["number", "bool"]).astype(float).corr(method=method)
+        return self._cached(("correlation", method), lambda: self._frame.select_dtypes(
+            include=["number", "bool"]).astype(float).corr(method=method)).copy()
 
     def high_correlation_pairs(self, threshold: float = 0.9, method: str = "spearman") -> pd.DataFrame:
         """Pairs with |correlation| >= threshold, strongest first. `drop` names the member with the
@@ -358,15 +400,15 @@ class FeatureResearch:
         corr = self.correlation_matrix(method)
         mi = self.mutual_information()
         cols = corr.columns
-        rows = []
-        for i in range(len(cols)):
-            for j in range(i + 1, len(cols)):
-                value = corr.iat[i, j]
-                if pd.notna(value) and abs(value) >= threshold:
-                    a, b = cols[i], cols[j]
-                    rows.append({"feature_a": a, "feature_b": b, "correlation": value,
-                                 "drop": b if mi[a] >= mi[b] else a})
-        table = pd.DataFrame(rows, columns=["feature_a", "feature_b", "correlation", "drop"])
+        values = corr.to_numpy()
+        i, j = np.triu_indices(len(cols), k=1)  # every pair once, in the order a double loop gives
+        pair = values[i, j]
+        keep = ~np.isnan(pair) & (np.abs(pair) >= threshold)
+        a, b = cols[i[keep]], cols[j[keep]]
+        mi_a, mi_b = mi.reindex(a).to_numpy(), mi.reindex(b).to_numpy()
+        table = pd.DataFrame({"feature_a": a, "feature_b": b, "correlation": pair[keep],
+                              "drop": np.where(mi_a >= mi_b, b, a)},
+                             columns=["feature_a", "feature_b", "correlation", "drop"])
         return table.reindex(table["correlation"].abs().sort_values(ascending=False).index).reset_index(drop=True)
 
     def vif(self) -> pd.Series:
@@ -375,6 +417,15 @@ class FeatureResearch:
         X = self._require_numeric()
         if X.shape[1] < 2:
             raise ValueError("vif needs at least two numeric features")
+        # The diagonal of the inverse correlation matrix is exactly 1 / (1 - R²) of each column
+        # regressed (with an intercept) on the others: one matrix inversion instead of one fit per
+        # column. A constant column (NaN correlation) or a (nearly) exact linear dependency would
+        # make the inverse meaningless: those tables go through the regressions below.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            corr = np.corrcoef(X.to_numpy(dtype=float), rowvar=False)
+        if np.isfinite(corr).all() and np.linalg.cond(corr) < 1e10:
+            values = np.diag(np.linalg.inv(corr))
+            return pd.Series(values, index=X.columns, name="vif").sort_values(ascending=False)
         values = {}
         for col in tqdm(X.columns, desc="VIF (columns)"):
             others = X.drop(columns=col)
@@ -459,7 +510,7 @@ class FeatureResearch:
         cols = X.columns
         table = pd.DataFrame(index=cols)
         table["missing_pct"] = self.missing_report().loc[cols, "missing_pct"]
-        table["n_unique"] = self.X[cols].nunique()
+        table["n_unique"] = self._frame[cols].nunique()
         table["f_score"] = self.univariate_scores()["f_score"]
         table["mutual_information"] = self.mutual_information()
         if len(cols) > 1:

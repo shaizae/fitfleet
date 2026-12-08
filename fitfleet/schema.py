@@ -51,6 +51,7 @@ NUMBER_KINDS = (ColumnKind.numeric, ColumnKind.boolean, ColumnKind.ordinal)
 _BOOL_VALUES = {True, False}
 _EPOCH = pd.Timestamp("1970-01-01")
 TEXT_COMPONENTS = 30  # numbers per text column (fewer when the text is short or the table small)
+TEXT_SAMPLE = 2000  # looks_like_text() counts the words of about this many values
 
 
 def to_pandas(data):
@@ -68,7 +69,10 @@ def looks_like_text(series: pd.Series) -> bool:
     values = series.dropna()
     if len(values) < 20 or not all(isinstance(v, str) for v in values.iloc[:200]):
         return False
-    words = values.astype(str).str.split().str.len().mean()
+    # the average word count, from at most TEXT_SAMPLE values spread evenly over the column:
+    # splitting every string of a large table into words costs far more than it tells
+    sample = values.iloc[::max(1, len(values) // TEXT_SAMPLE)]
+    words = sample.astype(str).str.split().str.len().mean()
     return words >= 3 and values.nunique() >= max(20, 0.2 * len(values))
 
 
@@ -270,16 +274,29 @@ class ColumnSchema:
             return int(self.text_embeddings[self.columns[column]].steps[-1][1].n_components)
         return 1
 
+    def _starts(self) -> list[int]:
+        """First matrix column of every column, plus the matrix width at the end. Computed once:
+        the schema does not change after infer(), and workers ask for it on every fold. Kept out
+        of the dataclass fields (equality and repr ignore it); schemas pickled before it existed
+        simply compute it on first use."""
+        starts = self.__dict__.get("_matrix_starts")
+        if starts is None or len(starts) != len(self.columns) + 1:
+            starts = [0]
+            for i in range(len(self.columns)):
+                starts.append(starts[-1] + self.width(i))
+            self.__dict__["_matrix_starts"] = starts
+        return starts
+
     @property
     def n_matrix(self) -> int:
         """Columns of the encoded matrix."""
-        return sum(self.width(i) for i in range(len(self.columns)))
+        return self._starts()[-1]
 
     def matrix_index(self, columns: Iterable[int] | None = None) -> list[int]:
         """Matrix column indexes of the given (original) columns, in order; None = all."""
-        starts = np.cumsum([0] + [self.width(i) for i in range(len(self.columns))])
+        starts = self._starts()
         columns = range(len(self.columns)) if columns is None else columns
-        return [j for i in columns for j in range(int(starts[int(i)]), int(starts[int(i) + 1]))]
+        return [j for i in columns for j in range(starts[int(i)], starts[int(i) + 1])]
 
     def matrix_names(self, columns: Iterable[int] | None = None) -> list[str]:
         """A name per matrix column of the given columns (text: name_text0, name_text1 ...)."""

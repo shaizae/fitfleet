@@ -119,15 +119,17 @@ def test_repeats_run_as_separate_tasks(data, monkeypatch):
     original = Classification._run
 
     def spy(self, func, tasks, desc):
-        sent.append(sorted((t.candidate_id, t.repeat_index) for t in tasks))
+        sent.append(sorted((t.candidate_id, t.fold_range) for t in tasks))
         return original(self, func, tasks, desc)
 
     monkeypatch.setattr(Classification, "_run", spy)
     with Classification() as run:
         run.random_state = 0
+        run.split_folds = False  # no finer split: one task per repeat
         run.set(X, y, [LogisticRegression(max_iter=500), DummyClassifier()])
         results = run.k_folds(5, repeats=3)
-    assert sent == [[(c, k) for c in range(2) for k in range(3)]]  # 2 configurations x 3 repeats
+    # 2 configurations x 3 repeats, each repeat's 5 folds in one task
+    assert sent == [[(c, r) for c in range(2) for r in [(0, 5), (5, 10), (10, 15)]]]
     assert len(results) == 2 and all(r.n_repeats == 3 for r in results)
 
 

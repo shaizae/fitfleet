@@ -15,6 +15,10 @@ from fitfleet.utils.enums import FilteringCriteriaRegression
 if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
 
+_R = FilteringCriteriaRegression
+# Built once: evaluate() runs in every worker task.
+_R2, _MAE, _MSE, _MAPE = Metric(_R.r2), Metric(_R.mae), Metric(_R.mse), Metric(_R.mape)
+
 
 class RegressionResults(BaseResults):
     """Results of a regressor: R², MAE, MSE, RMSE and MAPE."""
@@ -79,12 +83,11 @@ class RegressionResults(BaseResults):
         self._target_test = y_true
         self._pred_test = y_pred
         self._sample_weight = sample_weight
-        r = FilteringCriteriaRegression
-        self._r2 = Metric(r.r2).compute(y_true, y_pred, sample_weight=sample_weight)
-        self._mae = Metric(r.mae).compute(y_true, y_pred, sample_weight=sample_weight)
-        self._mse = Metric(r.mse).compute(y_true, y_pred, sample_weight=sample_weight)
-        self._rmse = Metric(r.rmse).compute(y_true, y_pred, sample_weight=sample_weight)
-        self._mape = Metric(r.mape).compute(y_true, y_pred, sample_weight=sample_weight)
+        self._r2 = _R2.compute(y_true, y_pred, sample_weight=sample_weight)
+        self._mae = _MAE.compute(y_true, y_pred, sample_weight=sample_weight)
+        self._mse = _MSE.compute(y_true, y_pred, sample_weight=sample_weight)
+        self._rmse = math.sqrt(self._mse) if math.isfinite(self._mse) else math.nan  # the rmse Metric's value
+        self._mape = _MAPE.compute(y_true, y_pred, sample_weight=sample_weight)
 
         self._features_test = None
 

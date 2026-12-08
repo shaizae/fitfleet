@@ -283,3 +283,48 @@ def test_rank_breaks_ties_with_fewer_features():
     one = _scored(0.9, [2])
     ranked = rank([all_columns, three, one], FilteringCriteriaClassification.accuracy, n_columns=4)
     assert ranked == [one, three, all_columns]
+
+
+@pytest.mark.parametrize("time_series", [False, True])
+def test_fold_splits_with_precomputed_order_match_sorting_in_the_task(iris_data_shared_memory, time_series):
+    """The run sorts the fold ids once (fold_order); the splits must be the ones a task sorting
+    them itself makes - for k-fold ids, repeated k-fold ids and time series positions."""
+    X, y = iris_data_shared_memory
+    rng = np.random.default_rng(0)
+    if time_series:
+        ids = np.where(rng.random(150) < 0.2, -1, np.arange(150))
+        extra = {"time_splits": np.array([[0, 50, 50, 80], [0, 80, 80, 149]])}
+    else:
+        ids = rng.integers(-1, 3, size=(2, 150))  # 2 repeats, -1 = row left out of a halving round
+        extra = {"repeats": 2}
+    folds = create_shared_memory(ids, "order_test_folds")
+    order = create_shared_memory(np.argsort(ids, axis=-1, kind="stable"), "order_test_order")
+    try:
+        for repeat_index in ([None] if time_series else [None, 0, 1]):
+            common = dict(model=None, results_type=ClassificationResults, features=X, target=y,
+                          number_of_folds=3, folds=folds, repeat_index=repeat_index, **extra)
+            sorted_here = list(_fold_splits(KFoldsTrainData(**common)))
+            precomputed = list(_fold_splits(KFoldsTrainData(**common, fold_order=order)))
+            assert len(sorted_here) == len(precomputed) > 0
+            for (train_a, test_a), (train_b, test_b) in zip(sorted_here, precomputed):
+                np.testing.assert_array_equal(train_a, train_b)
+                np.testing.assert_array_equal(test_a, test_b)
+    finally:
+        folds.unlink()
+        order.unlink()
+
+
+def test_run_sends_the_classes_and_fold_order_with_every_task(iris, monkeypatch):
+    import fitfleet.base as base
+    seen = []
+    evaluate_batch = base.BaseML._evaluate_batch
+
+    def spy(self, func, tasks, desc):
+        seen.extend(tasks)
+        return evaluate_batch(self, func, tasks, desc)
+
+    monkeypatch.setattr(base.BaseML, "_evaluate_batch", spy)
+    with iris_run(iris) as run:
+        run.k_folds(3)
+    assert seen and all(td.fold_order is not None for td in seen)
+    assert all(np.array_equal(td.classes, [0, 1, 2]) for td in seen)
