@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from fitfleet.visualization import hover
 from fitfleet.visualization.core import Rendered, SkipVisualization, Visualization, register
-from fitfleet.visualization.plots._common import (best_of, fmt, fold_scores, jitter, leaderboard, need,
-                                                 parsed_params, short)
+from fitfleet.visualization.plots._common import (best_of, config_label, fmt, fold_scores, grid_order, jitter,
+                                                 leaderboard, need, parsed_params, short, value_key)
 from fitfleet.visualization.style import INK, INK_SECONDARY, model_markers, new_figure
 
 OVERALL = "Overall Results and Model Comparison"
@@ -31,6 +32,8 @@ def _ranking(ctx, _):
         ax.plot([np.nanmin(values), np.nanmax(values)], [y, y], color=color, linewidth=2, alpha=0.35,
                 solid_capstyle="round")
         ax.plot([best], [y], "o", color=color, markersize=8, markeredgecolor="white", markeredgewidth=1.5)
+        hover.points(ax, [best], [y], f"{model}: best {metric} {fmt(best)}; {len(values)} configuration(s), "
+                                      f"range {fmt(np.nanmin(values))} to {fmt(np.nanmax(values))}")
         ax.annotate(f"{best:.4f}", (best, y), xytext=(0, 7), textcoords="offset points", ha="center",
                     fontsize=7, color=INK_SECONDARY)
         metrics[f"{model} best {metric}"] = fmt(best)
@@ -65,8 +68,11 @@ def _config_distribution(ctx, _):
         patch.set_edgecolor(ctx.color(model))
     metrics = {}
     for i, (values, model) in enumerate(zip(groups, models), start=1):
-        ax.scatter(values, i + jitter(len(values)), s=14, color=ctx.color(model), alpha=0.75,
+        offsets = i + jitter(len(values))
+        ax.scatter(values, offsets, s=14, color=ctx.color(model), alpha=0.75,
                    edgecolors="white", linewidths=0.5, zorder=3)
+        ranks = board.index[board["model"] == model]
+        hover.points(ax, values, offsets, [f"{config_label(board, r)}: {metric} {fmt(v)}" for r, v in zip(ranks, values)])
         metrics[f"{model} median {metric}"] = fmt(float(np.nanmedian(values)))
     ax.set_yticks(range(1, len(models) + 1), [f"{short(m)} (n={len(g)})" for m, g in zip(models, groups)])
     ax.invert_yaxis()
@@ -98,6 +104,7 @@ def _cv_folds(ctx, _):
     models = [m for m in ctx.models if m in scores]
     fig, ax = new_figure(max(4.5, 1.1 * len(models) + 2), 4.2)
     lengths = {len(s) for s in scores.values()}
+    repeats = {v.name: v.repeats for v in ctx.best_per_model}
     sizes = {tuple(v.fold_sizes) for v in ctx.best_per_model if v.name in scores}
     paired = len(models) > 1 and len(lengths) == 1 and len(sizes) == 1
     if paired:  # identical folds: connect fold i across models
@@ -113,6 +120,8 @@ def _cv_folds(ctx, _):
         values = scores[model]
         ax.scatter(np.full(len(values), i), values, s=18, color=ctx.color(model), zorder=3,
                    edgecolors="white", linewidths=0.6)
+        hover.points(ax, np.full(len(values), i), values, [f"{model}, {_fold_name(k, len(values), repeats.get(model, 1))}: "
+                                                         f"{ctx.metric} {fmt(v)}" for k, v in enumerate(values)])
         metrics[f"{model} {ctx.metric} mean ± sd"] = f"{values.mean():.4f} ± {values.std(ddof=1):.4f}"
     ax.set_xticks(range(1, len(models) + 1), [short(m, 18) for m in models], rotation=20 if len(models) > 4 else 0,
                   ha="right" if len(models) > 4 else "center")
@@ -132,13 +141,21 @@ register(Visualization(
                 "variance and no significance test is implied."))
 
 
+def _fold_name(k: int, n_folds: int, repeats: int) -> str:
+    """'fold 3', or 'repeat 2, fold 3' for repeated k-fold (k counts from 0 over every repeat)."""
+    if repeats > 1 and n_folds % repeats == 0:
+        per = n_folds // repeats
+        return f"repeat {k // per + 1}, fold {k % per + 1}"
+    return f"fold {k + 1}"
+
+
 # ---------------------------------------------------------------- hyper-parameters
 def _swept(ctx):
     board = leaderboard(ctx)
     params = parsed_params(board)
     swept = []
     for name, values in ctx.hyper_parameters.items():
-        seen = {repr(p[name]) for p in params if name in p}
+        seen = {value_key(p[name]) for p in params if name in p}
         if len(seen) > 1:
             swept.append(name)
     need(swept, "no hyper-parameter took more than one value")
@@ -157,13 +174,14 @@ def _sensitivity(ctx, name):
     order = list(ctx.hyper_parameters.get(name, []))
     metrics, drawn = {}, []
     for model in ctx.models:
-        rows = [(p[name], s) for p, s, m in zip(params, board[metric], board["model"]) if m == model and name in p]
-        if len({repr(v) for v, _ in rows}) < 2:
+        rows = [(value_key(p[name]), s) for p, s, m in zip(params, board[metric], board["model"])
+                if m == model and name in p]
+        if len({k for k, _ in rows}) < 2:
             continue
-        values = [v for v in order if any(repr(v) == repr(r) for r, _ in rows)] or sorted({repr(v) for v, _ in rows})
+        values = grid_order(order, [p[name] for p, m in zip(params, board["model"]) if m == model and name in p])
         best, mean = [], []
         for v in values:
-            scores = np.array([s for r, s in rows if repr(r) == repr(v)], dtype=float)
+            scores = np.array([s for k, s in rows if k == value_key(v)], dtype=float)
             best.append(best_of(scores, ctx.maximize))
             mean.append(float(np.nanmean(scores)))
         numeric = _numeric(values)
@@ -171,6 +189,8 @@ def _sensitivity(ctx, name):
         idx = np.argsort(xs) if numeric else np.arange(len(xs))
         color = ctx.color(model)
         ax.plot(xs[idx], np.asarray(best)[idx], "-o", color=color, label=f"{short(model)} (best)", markersize=5)
+        hover.points(ax, xs, best, [f"{model}, {name}={v}: best {metric} {fmt(b)}, mean {fmt(m)}"
+                                    for v, b, m in zip(values, best, mean)])
         ax.plot(xs[idx], np.asarray(mean)[idx], "--", color=color, linewidth=1, alpha=0.7,
                 label=f"{short(model)} (mean)")
         if numeric and min(xs) > 0 and max(xs) / min(xs) >= 100:
@@ -210,7 +230,7 @@ def _heatmap_models(ctx):
     out = []
     for model in ctx.models:
         mine = [p for p, m in zip(params, board["model"]) if m == model]
-        counts = {k: len({repr(p[k]) for p in mine if k in p}) for k in ctx.hyper_parameters}
+        counts = {k: len({value_key(p[k]) for p in mine if k in p}) for k in ctx.hyper_parameters}
         swept = sorted([k for k, c in counts.items() if c > 1], key=lambda k: -counts[k])
         if len(swept) >= 2:
             out.append((model, swept[0], swept[1]))
@@ -225,18 +245,21 @@ def _heatmap(ctx, item):
     params = parsed_params(board)
     rows = [(p, s) for p, s, m in zip(params, board[ctx.metric], board["model"])
             if m == model and row_param in p and col_param in p]
-    order = lambda k: [v for v in ctx.hyper_parameters[k] if any(repr(v) == repr(p[k]) for p, _ in rows)]
+    order = lambda k: grid_order(ctx.hyper_parameters[k], [p[k] for p, _ in rows])  # noqa: E731
     r_values, c_values = order(row_param), order(col_param)
     need(r_values and c_values, "parameter values not found in the leaderboard")
     grid = np.full((len(r_values), len(c_values)), np.nan)
     for i, rv in enumerate(r_values):
         for j, cv in enumerate(c_values):
-            scores = [s for p, s in rows if repr(p[row_param]) == repr(rv) and repr(p[col_param]) == repr(cv)]
+            scores = [s for p, s in rows
+                      if value_key(p[row_param]) == value_key(rv) and value_key(p[col_param]) == value_key(cv)]
             if scores:
                 grid[i, j] = best_of(scores, ctx.maximize)
     fig, ax = new_figure(max(4.5, 0.75 * len(c_values) + 2.5), max(3.2, 0.5 * len(r_values) + 1.6))
     image = ax.imshow(grid, cmap=SEQUENTIAL, aspect="auto")
     annotate_heatmap(ax, grid, ".3f")
+    hover.cells(ax, [[f"{model}, {row_param}={rv}, {col_param}={cv}: best {ctx.metric} {fmt(grid[i, j])}"
+                      for j, cv in enumerate(c_values)] for i, rv in enumerate(r_values)])
     ax.set_xticks(range(len(c_values)), [short(str(v), 12) for v in c_values])
     ax.set_yticks(range(len(r_values)), [short(str(v), 12) for v in r_values])
     ax.set_xlabel(col_param)
@@ -271,6 +294,9 @@ def _n_features(ctx, _):
             continue
         color = ctx.color(model)
         ax.scatter(mine["n_features"], mine[metric], s=10, color=color, alpha=0.25, linewidths=0)
+        hover.points(ax, mine["n_features"], mine[metric],
+                     [f"{config_label(board, r)}: {n} features ({short(f, 120)}), {metric} {fmt(v)}"
+                      for r, n, f, v in zip(mine.index, mine["n_features"], mine["features"], mine[metric])])
         grouped = mine.groupby("n_features")[metric]
         best = grouped.max() if ctx.maximize else grouped.min()
         ax.plot(best.index, best.values, "-o", color=color, label=short(model), markersize=5)
@@ -313,8 +339,11 @@ def _runtime(ctx, _):
     for i, (patch, values, model) in enumerate(zip(box["boxes"], groups, models), start=1):
         patch.set_facecolor("none")
         patch.set_edgecolor(ctx.color(model))
-        ax.scatter(values, i + jitter(len(values)), s=14, color=ctx.color(model), alpha=0.75, zorder=3,
+        offsets = i + jitter(len(values))
+        ax.scatter(values, offsets, s=14, color=ctx.color(model), alpha=0.75, zorder=3,
                    edgecolors="white", linewidths=0.5)
+        ranks = frame.index[frame["model"] == model]
+        hover.points(ax, values, offsets, [f"{config_label(frame, r)}: {t:.3f} s" for r, t in zip(ranks, values)])
         metrics[f"{model} median / total"] = f"{np.median(values):.3f} s / {values.sum():.2f} s"
     everything = np.concatenate(groups)
     if everything.min() > 0 and everything.max() / everything.min() > 50:
@@ -345,6 +374,8 @@ def _cost(ctx, _):
         mine = by_model[model]
         ax.scatter(mine["fit_time"], mine[metric], s=22, color=ctx.color(model), marker=markers[model],
                    alpha=0.8, edgecolors="white", linewidths=0.5, label=short(model), zorder=3)
+        hover.points(ax, mine["fit_time"], mine[metric], [f"{config_label(frame, r)}: {t:.3f} s, {metric} {fmt(v)}"
+                                                          for r, t, v in zip(mine.index, mine["fit_time"], mine[metric])])
     ordered = frame.sort_values(["fit_time", metric], ascending=[True, not ctx.maximize])
     front, best = [], -np.inf
     for t, s in zip(ordered["fit_time"], ordered[metric]):

@@ -31,6 +31,12 @@ def _n_selectable(features) -> int:
     return getattr(features, "n_selectable", None) or features.data.shape[1]
 
 
+def _json_value(value):
+    """For the leaderboard's params JSON: numpy scalars as the numbers / bools they hold (np.int64(5) -> 5,
+    not "5"), anything else JSON can't store as its str()."""
+    return value.item() if isinstance(value, np.generic) else str(value)
+
+
 def leaderboard(ranked: list[BaseResults], grid: dict[str, list] | None, features: Features,
                 criteria=None) -> pd.DataFrame:
     """One row per configuration, in the given order; the index is the rank (1 = best).
@@ -56,7 +62,7 @@ def leaderboard(ranked: list[BaseResults], grid: dict[str, list] | None, feature
         else:
             used = ", ".join(f"x{i}" for i in index)
         params = r.params if grid is None else {k: v for k, v in r.params.items() if k in grid}
-        rows.append({"model": r.name, "params": json.dumps(params, default=str) if params else "",
+        rows.append({"model": r.name, "params": json.dumps(params, default=_json_value) if params else "",
                      "n_features": len(index) if index is not None else n_columns,
                      "features": used, "validation": str(r.validation), **r.metrics})
         if criteria is not None and criteria.name not in r.metrics:
@@ -400,7 +406,7 @@ class ExperimentReport:
         board = self._shortened_features(self.leaderboard).rename_axis("rank")
         if self.fit_times.notna().any():
             board = board.assign(fit_time_s=self.fit_times)
-        pdf.table(section, board, max_rows=top)
+        pdf.table(section, board, max_rows=top, explorable=True)  # HTML: every configuration, filterable
         if self.compared:
             repeats = self._best_per_model[best["model"]].n_repeats if best["model"] in self._best_per_model else 1
             pdf.paragraph(section, f"p_vs_best compares each configuration with #1 fold by fold (corrected resampled "

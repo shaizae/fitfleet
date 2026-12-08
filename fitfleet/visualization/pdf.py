@@ -155,9 +155,13 @@ class PdfReport:
         return self._add(section, "kv", list(rows))
 
     def table(self, section: str, frame: pd.DataFrame, index: bool = True, max_rows: int | None = None,
-              digits: int = 4) -> PdfReport:
+              digits: int = 4, explorable: bool = False) -> PdfReport:
+        """A table; the PDF shows its first `max_rows` rows. explorable: the HTML report lists every row,
+        the first `max_rows` until "show all", with a filter box (and a "tied with #1 only" switch when
+        the table has a tied_with_best column)."""
+        full = frame if explorable else None
         frame = frame.head(max_rows) if max_rows else frame
-        return self._add(section, "table", (frame, index, digits))
+        return self._add(section, "table", (frame, index, digits, full, max_rows))
 
     def preformatted(self, section: str, text: str) -> PdfReport:
         return self._add(section, "pre", text)
@@ -330,7 +334,7 @@ class PdfReport:
         if kind == "kv":
             return [self._kv_table(payload, styles, min(width, 520)), Spacer(1, 6)]
         if kind == "table":
-            frame, index, digits = payload
+            frame, index, digits = payload[:3]
             return [self._frame_table(frame, index, digits, styles, width), Spacer(1, 6)]
         if kind == "pre":
             return [Preformatted(str(payload), styles["pre"]), Spacer(1, 4)]

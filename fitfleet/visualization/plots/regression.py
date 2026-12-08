@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from fitfleet.visualization.core import Rendered, Visualization, register
+from fitfleet.visualization import hover
 from fitfleet.visualization.plots._common import fmt, leaderboard, need, predictions, short, subsample
 from fitfleet.visualization.style import INK, INK_SECONDARY, new_figure, reference_line
 
@@ -23,7 +24,9 @@ def _metric_comparison(ctx, _):
     fig, axes = new_figure(10, 0.42 * len(views) + 1.5, 1, 3, sharey=True)
     for ax, (metric, title) in zip(axes, names):
         values = np.array([v.metrics.get(metric, np.nan) for v in views], dtype=float)
-        ax.barh(range(len(views)), values, height=0.6, color=[ctx.color(v.name) for v in views])
+        bars = ax.barh(range(len(views)), values, height=0.6, color=[ctx.color(v.name) for v in views])
+        hover.boxes(bars, [f"{v.name}" + (f" (rank #{v.rank})" if v.rank else "") + f": {metric} {fmt(value)}"
+                           for v, value in zip(views, values)])
         span = np.nanmax(np.abs(values)) if np.isfinite(values).any() else 1
         for y, value in enumerate(values):
             ax.annotate(fmt(value), (value, y), xytext=(3 if value >= 0 else -3, 0), textcoords="offset points",
@@ -67,6 +70,8 @@ def _actual_vs_predicted(ctx, _):
         sampled |= idx is not None
         yt, yp = (v.y_true, v.y_pred) if idx is None else (v.y_true[idx], v.y_pred[idx])
         ax.scatter(yt, yp, s=8, alpha=0.45, color=ctx.color(v.name), linewidths=0)
+        hover.points(ax, yt, yp, [f"{v.name}: actual {fmt(a)}, predicted {fmt(b)}, error {fmt(a - b)}"
+                                  for a, b in zip(yt, yp)])
         reference_line(ax, limits, limits)
         ax.set(xlim=limits, ylim=limits)
         ax.set_aspect("equal")
@@ -117,6 +122,7 @@ def _residuals_vs_predicted(ctx, _):
     idx = subsample(len(residuals))
     xs, ys = (predicted, residuals) if idx is None else (predicted[idx], residuals[idx])
     ax.scatter(xs, ys, s=8, alpha=0.45, color=ctx.color(view.name), linewidths=0, label="residual")
+    hover.points(ax, xs, ys, [f"predicted {fmt(a)}, residual {fmt(b)}" for a, b in zip(xs, ys)])
     ax.axhline(0, color=INK_SECONDARY, linewidth=1)
     centers, medians = _binned_median(predicted, residuals)
     if centers is not None and len(centers) > 1:
@@ -147,7 +153,9 @@ def _residual_distribution(ctx, _):
     residuals = view.residuals
     fig, ax = new_figure(6.5, 4)
     bins = min(50, max(10, int(np.sqrt(len(residuals)))))
-    ax.hist(residuals, bins=bins, color=ctx.color(view.name), alpha=0.85, edgecolor="white", linewidth=0.5)
+    counts, edges, patches = ax.hist(residuals, bins=bins, color=ctx.color(view.name), alpha=0.85, edgecolor="white",
+                                     linewidth=0.5)
+    hover.boxes(patches, [f"residual {fmt(a)} to {fmt(b)}: {int(c)} rows" for a, b, c in zip(edges[:-1], edges[1:], counts)])
     mean, sd = residuals.mean(), residuals.std(ddof=1) if len(residuals) > 1 else 0.0
     ax.axvline(0, color=INK_SECONDARY, linewidth=1)
     ax.axvline(mean, color=INK, linewidth=1.4, label=f"mean {fmt(mean)}")
@@ -178,6 +186,7 @@ def _qq(ctx, _):
     idx = subsample(len(ordered))
     xs, ys = (theoretical, ordered) if idx is None else (theoretical[idx], ordered[idx])
     ax.scatter(xs, ys, s=8, color=ctx.color(view.name), alpha=0.6, linewidths=0)
+    hover.points(ax, xs, ys, [f"normal quantile {a:.3f}, residual {fmt(b)}" for a, b in zip(xs, ys)])
     line = np.array([theoretical.min(), theoretical.max()])
     reference_line(ax, line, slope * line + intercept, "normal reference")
     ax.set_xlabel("theoretical normal quantiles")
@@ -207,10 +216,11 @@ def _error_by_range(ctx, _):
     labels = [f"{fmt(edges[b])}–{fmt(edges[b + 1])}" for b in range(len(edges) - 1)]
     keep = [i for i, g in enumerate(groups) if len(g)]
     fig, ax = new_figure(8, 4.2)
-    ax.boxplot([groups[i] for i in keep], widths=0.55, showfliers=len(error) <= MAX_FLIER_ROWS,
+    box = ax.boxplot([groups[i] for i in keep], widths=0.55, showfliers=len(error) <= MAX_FLIER_ROWS,
                boxprops={"color": ctx.color(view.name)}, whiskerprops={"color": ctx.color(view.name)},
                capprops={"color": ctx.color(view.name)}, medianprops={"color": INK, "linewidth": 1.2},
                flierprops={"markersize": 2.5, "markeredgecolor": INK_SECONDARY, "alpha": 0.5})
+    hover.boxes(box["boxes"], [f"actual {labels[i]}: {_spread(groups[i])}" for i in keep])
     ax.set_xticks(range(1, len(keep) + 1), [labels[i] for i in keep], rotation=35, ha="right", fontsize=7)
     ax.set_xlabel("actual value range (deciles of the evaluated rows)")
     ax.set_ylabel("absolute error |actual − predicted|")
@@ -231,6 +241,13 @@ register(Visualization(
                 "is scarce)."))
 
 
+def _spread(errors) -> str:
+    """A box of absolute errors in a tooltip."""
+    q1, median, q3, p90 = np.quantile(errors, [0.25, 0.5, 0.75, 0.9])
+    return (f"median |error| {fmt(median)}, middle half {fmt(q1)} to {fmt(q3)}, 90th percentile {fmt(p90)}, "
+            f"{len(errors)} rows")
+
+
 def _error_across_models(ctx, _):
     views = [v for v in ctx.best_per_model if v.y_true is not None and v.y_pred is not None and len(v.y_true)]
     need(len(views) >= 2, "needs at least two models")
@@ -243,6 +260,7 @@ def _error_across_models(ctx, _):
     for patch, v in zip(box["boxes"], views):
         patch.set_facecolor("none")
         patch.set_edgecolor(ctx.color(v.name))
+    hover.boxes(box["boxes"], [f"{v.name}: {_spread(g)}" for v, g in zip(views, groups)])
     ax.set_yticks(range(1, len(views) + 1), [short(v.name) for v in views])
     ax.invert_yaxis()
     ax.set_xlabel("absolute error |actual − predicted| (target units)")

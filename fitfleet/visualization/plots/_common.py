@@ -91,3 +91,35 @@ def subsample(n: int, limit: int = MAX_SCATTER_POINTS) -> np.ndarray | None:
 def short(text: str, n: int = 28) -> str:
     text = str(text)
     return text if len(text) <= n else text[:n - 1] + "…"
+
+
+def config_label(board: pd.DataFrame, rank) -> str:
+    """A configuration in a tooltip: "#3 RandomForestClassifier  max_depth=8, n_estimators=200"."""
+    row = board.loc[rank]
+    params = ""
+    try:
+        values = json.loads(row["params"]) if row.get("params") else {}
+        params = ", ".join(f"{k}={v}" for k, v in values.items())
+    except (TypeError, ValueError):
+        params = str(row.get("params") or "")
+    return f"#{rank} {row['model']}" + (f"  {short(params, 90)}" if params else "")
+
+
+def plain(value):
+    """A numpy scalar as the Python number / bool it holds (np.float64(0.1) -> 0.1); anything else as is."""
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def value_key(value) -> str:
+    """One hyper-parameter value as a comparable key: the grid's value (maybe a numpy scalar) and the same
+    value read back from the leaderboard's JSON give the same key (np.float64(0.001) and 0.001 match)."""
+    return json.dumps(plain(value), default=str, sort_keys=True)
+
+
+def grid_order(grid_values, seen) -> list:
+    """The values in `seen` (as plain values), in the order the grid lists them; values the grid doesn't list
+    come last."""
+    seen = {value_key(v): plain(v) for v in seen}
+    ordered = [plain(v) for v in grid_values if value_key(v) in seen]
+    keys = {value_key(v) for v in ordered}
+    return list({value_key(v): v for v in ordered}.values()) + [v for k, v in seen.items() if k not in keys]
