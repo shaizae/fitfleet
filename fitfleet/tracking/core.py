@@ -739,7 +739,7 @@ class ExecutionTracker:
         if not isinstance(task, dict) or getattr(exc, "__fitfleet_origin__", None):
             return
         try:
-            name = f"Task: {task.get('model', 'task')} #{task.get('candidate_id')}"
+            name = _task_name(task.get("model", "task"), task.get("candidate_id"), task.get("fold_range"))
             record = self.record(name, Status.FAILED, parent=parent, module=task.get("module", ""),
                                  operation=task.get("operation", "train one configuration"),
                                  duration=task.get("duration"), start=task.get("start"), pid=task.get("pid"),
@@ -760,7 +760,9 @@ class ExecutionTracker:
             pids.add(info[0])
             worker_seconds += info[2]
             if self.task_records:
-                self.record(f"Task: {getattr(result, 'name', 'task')} #{getattr(result, 'candidate_id', '?')}",
+                start_fold, sizes = getattr(result, "fold_start", None), getattr(result, "fold_sizes", None)
+                folds = None if start_fold is None or sizes is None else (start_fold, start_fold + len(sizes))
+                self.record(_task_name(getattr(result, "name", "task"), getattr(result, "candidate_id", "?"), folds),
                             Status.PASSED, parent=parent_id, module="fitfleet.workers",
                             operation="train one configuration", start=info[1], duration=round(info[2], 6),
                             pid=info[0])
@@ -859,3 +861,12 @@ def execution(name: str, module: str = "", operation: str = "", metadata: dict[s
         return
     with ExecutionTracker(name, module=module, operation=operation, metadata=metadata, **tracker_kwargs) as tracker:
         yield tracker
+
+
+def _task_name(model: str, candidate_id, fold_range=None) -> str:
+    """'Task: <model> #<configuration>', plus its folds (1-based) when k_folds split the configuration."""
+    name = f"Task: {model} #{candidate_id}"
+    if fold_range is None:
+        return name
+    start, stop = fold_range
+    return f"{name} (fold {start + 1})" if stop - start == 1 else f"{name} (folds {start + 1}-{stop})"

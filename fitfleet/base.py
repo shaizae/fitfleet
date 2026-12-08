@@ -75,6 +75,13 @@ class BaseML(ABC):
     # Restart each worker after this many tasks (None = never). Restarting re-imports
     # sklearn (~1 s per worker on Windows); only set it if workers leak memory.
     max_tasks_per_child: int | None = None
+    # k_folds: when there are too few configurations to give every worker several tasks, split each
+    # configuration's folds over several tasks (one fold each, at most), joined into one result in the
+    # parent - identical to one task running every fold. False: one task per configuration (per repeat).
+    split_folds: bool = True
+    # tasks per worker k_folds aims for when it splits folds: enough that a slow task doesn't leave
+    # the others idle at the end
+    tasks_per_worker: int = 4
     # brute_force_features() refuses more subsets than this (2^n - 1 grows fast).
     max_feature_combinations: int = 50_000
     # e.g. np.float32: halves shared memory and copy time; may change results slightly.
@@ -621,27 +628,37 @@ class BaseML(ABC):
         return successive_halving(evaluate, candidates, lambda n: self._subsample(rows, n, rng, min_groups), len(rows),
                                   min_rows, settings.factor, criteria, n_columns, self.search_log)
 
+    def _fold_pieces(self, n_configurations: int, n_splits: int, repeats: int) -> int:
+        """How many tasks k_folds splits each configuration's n_splits x repeats folds into: enough for
+        tasks_per_worker tasks per worker, at most one fold each, and at least one per repeat (repeats
+        always train in parallel)."""
+        if not self.split_folds:
+            return repeats
+        wanted = -(-self.tasks_per_worker * self._process_limit // max(1, n_configurations))  # ceil
+        return max(repeats, min(n_splits * repeats, wanted))
+
     @staticmethod
-    def _join_repeats(parts: list, repeats: int) -> list:
-        """The per-repeat results of a batch (sorted by configuration) joined into one result per
-        configuration, the repeats in order."""
+    def _join_parts(parts: list, pieces: int, repeats: int) -> list:
+        """The results of a batch whose configurations were split into `pieces` fold ranges each
+        (sorted by configuration, then first fold) joined into one result per configuration."""
         joined = []
-        for start in range(0, len(parts), repeats):
-            group = sorted(parts[start:start + repeats], key=lambda r: r.repeat_index)
-            if len({r.candidate_id for r in group}) != 1 or [r.repeat_index for r in group] != list(range(repeats)):
-                raise RuntimeError("repeated k-fold: the repeats of a configuration did not all come back")
-            joined.append(type(group[0]).join_repeats(group))
+        for start in range(0, len(parts), pieces):
+            group = parts[start:start + pieces]
+            if len({r.candidate_id for r in group}) != 1 or len(group) != pieces:
+                raise RuntimeError("k-fold: the parts of a configuration did not all come back")
+            joined.append(type(group[0]).join_parts(group, repeats))
         return joined
 
     def _evaluate_batch(self, func, tasks: list, desc: str) -> list:
         n_configurations = len({td.candidate_id for td in tasks})
         split = len(tasks) // max(1, n_configurations) if n_configurations < len(tasks) else 1
-        what = f"{n_configurations} configuration(s)" + (f" x {split} repeats" if split > 1 else "")
+        what = f"{n_configurations} configuration(s)" + (f" x {split} fold ranges" if split > 1 else "")
         with stage(f"Train batch: {desc}", operation=f"train {what} in the process pool",
                    configurations=n_configurations, tasks=len(tasks), processes=self._process_limit):
             results = self._run(func, tasks, desc)
-        # arrival order varies; keep runs reproducible (repeats of a configuration in order)
-        results.sort(key=lambda r: (r.candidate_id, getattr(r, "repeat_index", 0) or 0))
+        # arrival order varies; keep runs reproducible (the parts of a configuration in fold order)
+        results.sort(key=lambda r: (r.candidate_id, getattr(r, "repeat_index", 0) or 0,
+                                    getattr(r, "fold_start", 0) or 0))
         return results
 
     # ------------------------------------------------------------------ splitting
@@ -827,11 +844,13 @@ class BaseML(ABC):
             if rows is None:  # halving rounds on part of the rows are not saved, only the last one
                 for td in tasks:
                     self._set_save(td, save, save_number)
-            if repeats > 1 and all(td.save is None for td in tasks):
-                # one task per configuration x repeat, so the repeats train in parallel; a saving task
-                # keeps every repeat, because its report needs the metrics of all of them
-                tasks = [replace(td, repeat_index=k) for td in tasks for k in range(repeats)]
-                return self._join_repeats(self._evaluate_batch(train_k_folds_mc, tasks, desc), repeats)
+            pieces = self._fold_pieces(len(tasks), n_splits, repeats)
+            if pieces > 1 and all(td.save is None for td in tasks):
+                # each configuration's folds over several tasks, so they train in parallel; a saving task
+                # keeps every fold, because its model and report need all of them
+                ranges = [(int(r[0]), int(r[-1]) + 1) for r in np.array_split(np.arange(n_splits * repeats), pieces)]
+                tasks = [replace(td, fold_range=r) for td in tasks for r in ranges]
+                return self._join_parts(self._evaluate_batch(train_k_folds_mc, tasks, desc), pieces, repeats)
             return self._evaluate_batch(train_k_folds_mc, tasks, desc)
 
         self._results = self._execute(evaluate, np.arange(len(y.array)), n_splits)

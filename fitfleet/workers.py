@@ -1,5 +1,6 @@
 import time
 import warnings
+from itertools import islice
 
 import numpy as np
 from sklearn.base import clone
@@ -181,7 +182,16 @@ def train_test_split_mc(train_data: TrainData):
 
 
 def _fold_splits(train_data: KFoldsTrainData):
-    """(train, test) row indexes per fold."""
+    """(train, test) row indexes per fold; only the folds of train_data.fold_range when it is set."""
+    splits = _every_fold_split(train_data)
+    if train_data.fold_range is None:
+        return splits
+    start, stop = train_data.fold_range
+    return islice(splits, start, stop)  # the folds before start cost an index concatenation each, no fit
+
+
+def _every_fold_split(train_data: KFoldsTrainData):
+    """(train, test) row indexes of every fold of the task, repeat 1's first."""
     if train_data.folds is None:  # direct call without precomputed folds
         kf = KFold(n_splits=train_data.number_of_folds, shuffle=train_data.shuffle,
                    random_state=train_data.random_state if train_data.shuffle else None)
@@ -247,7 +257,9 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     # k-th block of fold_sizes[k] rows of the pooled predictions.
     result.fit_time = fit_time
     result.fold_sizes = np.array([len(t) for t in truths], dtype=np.int64)
-    if train_data.repeat_index is None:
+    if train_data.fold_range is not None:  # some folds of a configuration: BaseML joins its parts
+        result.fold_start = train_data.fold_range[0]
+    elif train_data.repeat_index is None:
         result.repeats = train_data.repeats  # fold_sizes lists every repeat's folds, repeat 1 first
     else:  # one repeat of several: BaseML joins the repeats of this configuration
         result.repeat_index = train_data.repeat_index

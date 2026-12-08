@@ -253,6 +253,13 @@ class BaseResults(ABC):
     def join_repeats(cls, parts: list[BaseResults]) -> BaseResults:
         """One result from the repeats of one k-fold configuration, each trained by its own task, in
         repeat order: the same result one task running every repeat would return."""
+        return cls.join_parts(parts, repeats=len(parts))
+
+    @classmethod
+    def join_parts(cls, parts: list[BaseResults], repeats: int) -> BaseResults:
+        """One result from the parts of one k-fold configuration, each trained by its own task on
+        some of its folds, in fold order (repeat 1's folds first): the same result one task running
+        every fold would return. `repeats`: how many repeats the folds make up."""
         first = parts[0]
         out = type(first)(first.model)
 
@@ -268,7 +275,7 @@ class BaseResults(ABC):
         times = [p.fit_time for p in parts]
         out.fit_time = None if any(t is None for t in times) else float(sum(times))  # worker time, all repeats
         out.fold_sizes = pooled("fold_sizes")
-        out.repeats = len(parts)
+        out.repeats = repeats
         return out
 
     @property
