@@ -8,3 +8,5 @@ build/
 dist/
 .test-envs/
 .idea/
+data/
+benchmarks/
