@@ -1,5 +1,6 @@
 import time
 import warnings
+from itertools import islice
 
 import numpy as np
 from sklearn.base import clone
@@ -10,16 +11,12 @@ from threadpoolctl import threadpool_limits
 from fitfleet.utils import force_gc, ValidationType, features_unpackage
 from fitfleet.train_data import TrainData, KFoldsTrainData, build_estimator, fit_weighted, full_estimator
 
-warnings.filterwarnings(
-    "ignore",
-    category=FutureWarning,
-    module="sklearn"
-)
-
-
 def init_worker():
     """Pool initializer: the pool already runs one process per core, so stop
-    BLAS/OpenMP inside each worker from starting its own threads on top."""
+    BLAS/OpenMP inside each worker from starting its own threads on top. sklearn's
+    FutureWarnings are silenced here, in the worker processes only: a filter set at import
+    would hide them from the user's whole program."""
+    warnings.filterwarnings("ignore", category=FutureWarning, module="sklearn")
     threadpool_limits(limits=1)
 
 
@@ -127,7 +124,9 @@ def _write_saved(result, train_data: TrainData, save) -> None:
     from pathlib import Path
 
     from fitfleet.visualization.core import safe_call
+    result.features_index = train_data.features_index  # the report names them (set again when shipped back)
     result.feature_columns = save.feature_columns
+    result.n_columns = save.n_columns
     result.class_names = save.class_names
     result.schema = train_data.schema if train_data.mixed else None
     folder = Path(save.folder) / train_data.save_name
@@ -154,9 +153,17 @@ def _is_classification(train_data: TrainData) -> bool:
     return getattr(train_data.results_type, "is_classification", False)
 
 
+def _classes(train_data: TrainData) -> np.ndarray | None:
+    """Every class code of the target (classification), or None. The run finds them once and
+    sends them with every task; a task built without them finds them itself."""
+    if train_data.classes is not None:
+        return train_data.classes
+    return np.unique(train_data.target.array) if _is_classification(train_data) else None
+
+
 @force_gc
 def train_test_split_mc(train_data: TrainData):
-    classes = np.unique(train_data.target.array) if _is_classification(train_data) else None
+    classes = _classes(train_data)
     save = train_data.save is not None
     start = time.perf_counter()
     # when saving, fit the estimator refit() would build: same rows, so it is the model to save
@@ -175,15 +182,27 @@ def train_test_split_mc(train_data: TrainData):
 
 
 def _fold_splits(train_data: KFoldsTrainData):
-    """(train, test) row indexes per fold."""
+    """(train, test) row indexes per fold; only the folds of train_data.fold_range when it is set."""
+    splits = _every_fold_split(train_data)
+    if train_data.fold_range is None:
+        return splits
+    start, stop = train_data.fold_range
+    return islice(splits, start, stop)  # the folds before start cost an index concatenation each, no fit
+
+
+def _every_fold_split(train_data: KFoldsTrainData):
+    """(train, test) row indexes of every fold of the task, repeat 1's first."""
     if train_data.folds is None:  # direct call without precomputed folds
         kf = KFold(n_splits=train_data.number_of_folds, shuffle=train_data.shuffle,
                    random_state=train_data.random_state if train_data.shuffle else None)
         yield from kf.split(np.empty(train_data.target.shape[0]))
         return
     folds = train_data.folds.array
+    # the stable sort order of the ids, precomputed by the run (None: sorted here, once per task)
+    order = None if train_data.fold_order is None else train_data.fold_order.array
     if train_data.time_splits is not None:  # folds = time position of every row; train comes before test
-        order = np.argsort(folds, kind="stable")
+        if order is None:
+            order = np.argsort(folds, kind="stable")
         positions = folds[order]
         for bounds in train_data.time_splits:
             train_start, train_stop, test_start, test_stop = np.searchsorted(positions, bounds)
@@ -192,13 +211,18 @@ def _fold_splits(train_data: KFoldsTrainData):
     # k_folds(repeats=): one row of fold ids per repeat; the folds of repeat 1 come first
     if folds.ndim == 2 and train_data.repeat_index is not None:  # this task runs one repeat only
         folds = folds[train_data.repeat_index]
-    for ids in (folds if folds.ndim == 2 else [folds]):
-        yield from _k_fold_splits(ids, train_data.number_of_folds)
+        order = None if order is None else order[train_data.repeat_index]
+    if folds.ndim == 1:
+        folds, order = folds[np.newaxis], None if order is None else order[np.newaxis]
+    for k, ids in enumerate(folds):
+        yield from _k_fold_splits(ids, train_data.number_of_folds, None if order is None else order[k])
 
 
-def _k_fold_splits(folds: np.ndarray, number_of_folds: int):
-    """(train, test) row indexes of each fold, from the fold id of every row."""
-    order = np.argsort(folds, kind="stable")
+def _k_fold_splits(folds: np.ndarray, number_of_folds: int, order: np.ndarray | None = None):
+    """(train, test) row indexes of each fold, from the fold id of every row. `order`: the ids'
+    stable sort order, when it is already known."""
+    if order is None:
+        order = np.argsort(folds, kind="stable")
     # rows with fold id -1 (left out of a halving round) sort first and are skipped
     bounds = np.searchsorted(folds[order], np.arange(number_of_folds + 1))
     for k in range(number_of_folds):
@@ -211,7 +235,7 @@ def _k_fold_splits(folds: np.ndarray, number_of_folds: int):
 def train_k_folds_mc(train_data: KFoldsTrainData):
     """Each fold's own model predicts that fold's test rows; the out-of-fold
     predictions are concatenated once and scored together."""
-    classes = np.unique(train_data.target.array) if _is_classification(train_data) else None
+    classes = _classes(train_data)
     y = train_data.target.array
     preds, truths, probas, train_sizes, weights = [], [], [], [], []
     start = time.perf_counter()
@@ -233,7 +257,9 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     # k-th block of fold_sizes[k] rows of the pooled predictions.
     result.fit_time = fit_time
     result.fold_sizes = np.array([len(t) for t in truths], dtype=np.int64)
-    if train_data.repeat_index is None:
+    if train_data.fold_range is not None:  # some folds of a configuration: BaseML joins its parts
+        result.fold_start = train_data.fold_range[0]
+    elif train_data.repeat_index is None:
         result.repeats = train_data.repeats  # fold_sizes lists every repeat's folds, repeat 1 first
     else:  # one repeat of several: BaseML joins the repeats of this configuration
         result.repeat_index = train_data.repeat_index

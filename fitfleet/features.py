@@ -69,8 +69,11 @@ class Features:
 
     def pop_index(self, index: list[int]):
         val = self._data[index, ...]
+        shared = self._raw is self._data  # checked before the delete, which makes a new array
         self._data = np.delete(self._data, index, axis=0)
-        if self._raw is not None:
+        if shared:  # a numeric table with no steps: one array, keep it one
+            self._raw = self._data
+        elif self._raw is not None:
             self._raw = np.delete(self._raw, index, axis=0)
         return val
 
@@ -100,7 +103,8 @@ class Features:
         everything per split."""
         number_cols = self._schema.matrix_index(self._schema.numeric_index)
         numeric = self._raw[:, number_cols]
-        others = self._raw[:, [j for j in range(self._raw.shape[1]) if j not in set(number_cols)]]
+        numbers = set(number_cols)
+        others = self._raw[:, [j for j in range(self._raw.shape[1]) if j not in numbers]]
         if np.isnan(numeric).any() and not all(allows_nan(s) for s in self._steps):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN column

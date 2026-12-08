@@ -70,11 +70,18 @@ class BaseML(ABC):
     `sound` (a Sound) plays once when the object goes out of scope - the end of its
     `with` block, or garbage collection - if at least one training run finished.
     """
-    _process_limit: int = max(1, os.cpu_count() // 2)
+    _process_limit: int = max(1, (os.cpu_count() or 1) // 2)  # cpu_count() is None when unknown
     random_state = None
     # Restart each worker after this many tasks (None = never). Restarting re-imports
     # sklearn (~1 s per worker on Windows); only set it if workers leak memory.
     max_tasks_per_child: int | None = None
+    # k_folds: when there are too few configurations to give every worker several tasks, split each
+    # configuration's folds over several tasks (one fold each, at most), joined into one result in the
+    # parent - identical to one task running every fold. False: one task per configuration (per repeat).
+    split_folds: bool = True
+    # tasks per worker k_folds aims for when it splits folds: enough that a slow task doesn't leave
+    # the others idle at the end
+    tasks_per_worker: int = 4
     # brute_force_features() refuses more subsets than this (2^n - 1 grows fast).
     max_feature_combinations: int = 50_000
     # e.g. np.float32: halves shared memory and copy time; may change results slightly.
@@ -108,6 +115,7 @@ class BaseML(ABC):
         self._group_labels = None  # the group of every row as set() got it, or None
         self._weights = None  # set(sample_weight=): the weight of every row, or None
         self._weights_shared = None  # the weights in shared memory during a run
+        self._run_classes = None  # classification: the class codes, found once per run for every task
         self._time = None  # set(time=...): the time of every row (rows are sorted by it), or None
         self._unsorted_dates: list[str] = []  # date columns whose values are not in row order
         self._holdout = None  # (train rows, hold-out rows) of the last time_series_split(holdout=)
@@ -339,7 +347,7 @@ class BaseML(ABC):
     def process_limit(new_limit: int):
         if new_limit < 1:
             raise ValueError("limit must be greater than 0")
-        BaseML._process_limit = min(new_limit, os.cpu_count())
+        BaseML._process_limit = min(new_limit, os.cpu_count() or 1)
 
     def set_hyper_parameters(self, hyper_parameter: dict[str, list[Any]]):
         """Values to try per parameter name; each applies to the models that have that parameter.
@@ -459,6 +467,9 @@ class BaseML(ABC):
             X = self._share(self._training_features(), "features")
             y = self._share(self.targets.data, "target")
             self._weights_shared = None if self._weights is None else self._share(self._weights, "weights")
+            # every task needs the class list (to align predict_proba columns): find it once here
+            self._run_classes = (np.unique(self.targets.data)
+                                 if getattr(self.results_type, "is_classification", False) else None)
             s.annotate(rows=int(X.shape[0]), columns=int(X.shape[1]) if len(X.shape) > 1 else 1,
                        megabytes=round((X.array.nbytes + y.array.nbytes) / 2 ** 20, 3),
                        weighted=self._weights is not None)
@@ -490,6 +501,13 @@ class BaseML(ABC):
     def _share(self, array: np.ndarray, kind: str) -> SharedMemory:
         return create_shared_memory(array, run_block_name(self._run_id or self._start_run(), kind))
 
+    def _share_folds(self, ids: np.ndarray, name: str) -> tuple[SharedMemory, SharedMemory]:
+        """Fold ids (or time positions) and their stable sort order, both in shared memory. Every
+        task splits the rows from the same ids: sorting them once here spares each task a sort of
+        every row (see workers._fold_splits). `name` is "folds" or "folds<round>"."""
+        order = np.argsort(ids, axis=-1, kind="stable")
+        return self._share(ids, name), self._share(order, name.replace("folds", "order"))
+
     def _training_features(self) -> np.ndarray:
         """Raw features: recorded preprocessing is refitted inside every split."""
         features = self.features.raw_data
@@ -516,6 +534,7 @@ class BaseML(ABC):
         td.preprocessing = preprocessing
         td.candidate_id = candidate_id
         td.weights = self._weights_shared
+        td.classes = self._run_classes
         params = dict(candidate.params or {})
         encoding = params.pop(ENCODING_PARAM, None)
         if self.features.mixed:
@@ -576,6 +595,8 @@ class BaseML(ABC):
                     else f"{self._search.strategy} search")
         with stage(f"Search ({strategy})", operation=f"choose and train configurations: {strategy}") as s:
             results = self._execute_search(evaluate, rows, n_splits, min_steps)
+            for result in results:  # so a result's own report can name its features without refit()
+                self._describe_data(result)
             s.annotate(configurations_trained=len(results), rounds=len(self.search_log) or 1)
             return results
 
@@ -607,27 +628,37 @@ class BaseML(ABC):
         return successive_halving(evaluate, candidates, lambda n: self._subsample(rows, n, rng, min_groups), len(rows),
                                   min_rows, settings.factor, criteria, n_columns, self.search_log)
 
+    def _fold_pieces(self, n_configurations: int, n_splits: int, repeats: int) -> int:
+        """How many tasks k_folds splits each configuration's n_splits x repeats folds into: enough for
+        tasks_per_worker tasks per worker, at most one fold each, and at least one per repeat (repeats
+        always train in parallel)."""
+        if not self.split_folds:
+            return repeats
+        wanted = -(-self.tasks_per_worker * self._process_limit // max(1, n_configurations))  # ceil
+        return max(repeats, min(n_splits * repeats, wanted))
+
     @staticmethod
-    def _join_repeats(parts: list, repeats: int) -> list:
-        """The per-repeat results of a batch (sorted by configuration) joined into one result per
-        configuration, the repeats in order."""
+    def _join_parts(parts: list, pieces: int, repeats: int) -> list:
+        """The results of a batch whose configurations were split into `pieces` fold ranges each
+        (sorted by configuration, then first fold) joined into one result per configuration."""
         joined = []
-        for start in range(0, len(parts), repeats):
-            group = sorted(parts[start:start + repeats], key=lambda r: r.repeat_index)
-            if len({r.candidate_id for r in group}) != 1 or [r.repeat_index for r in group] != list(range(repeats)):
-                raise RuntimeError("repeated k-fold: the repeats of a configuration did not all come back")
-            joined.append(type(group[0]).join_repeats(group))
+        for start in range(0, len(parts), pieces):
+            group = parts[start:start + pieces]
+            if len({r.candidate_id for r in group}) != 1 or len(group) != pieces:
+                raise RuntimeError("k-fold: the parts of a configuration did not all come back")
+            joined.append(type(group[0]).join_parts(group, repeats))
         return joined
 
     def _evaluate_batch(self, func, tasks: list, desc: str) -> list:
         n_configurations = len({td.candidate_id for td in tasks})
         split = len(tasks) // max(1, n_configurations) if n_configurations < len(tasks) else 1
-        what = f"{n_configurations} configuration(s)" + (f" x {split} repeats" if split > 1 else "")
+        what = f"{n_configurations} configuration(s)" + (f" x {split} fold ranges" if split > 1 else "")
         with stage(f"Train batch: {desc}", operation=f"train {what} in the process pool",
                    configurations=n_configurations, tasks=len(tasks), processes=self._process_limit):
             results = self._run(func, tasks, desc)
-        # arrival order varies; keep runs reproducible (repeats of a configuration in order)
-        results.sort(key=lambda r: (r.candidate_id, getattr(r, "repeat_index", 0) or 0))
+        # arrival order varies; keep runs reproducible (the parts of a configuration in fold order)
+        results.sort(key=lambda r: (r.candidate_id, getattr(r, "repeat_index", 0) or 0,
+                                    getattr(r, "fold_start", 0) or 0))
         return results
 
     # ------------------------------------------------------------------ splitting
@@ -791,31 +822,35 @@ class BaseML(ABC):
         # Folds are computed once here, so every model is scored on identical folds.
         what = f"assign every row to one of {n_splits} folds" + (f", {repeats} times" if repeats > 1 else "")
         with stage("Compute folds", operation=what, n_splits=n_splits, repeats=repeats):
-            folds = self._share(self._repeated_fold_ids(n_splits, shuffle, seeds, y.array, groups), "folds")
+            folds, order = self._share_folds(self._repeated_fold_ids(n_splits, shuffle, seeds, y.array, groups),
+                                             "folds")
         validation = ValidationType.leave_one_out if leave_one_out else ValidationType.k_folds
         preprocessing = self.features.preprocessing
         round_number = count(1)
 
         def evaluate(candidates, rows, desc):
-            round_folds = folds
+            round_folds, round_order = folds, order
             if rows is not None:  # halving round: fold ids for these rows only, -1 = row not used
                 ids = np.full(folds.shape, -1, dtype=np.int64)
                 ids[..., rows] = self._repeated_fold_ids(n_splits, shuffle, seeds, y.array[rows],
                                                          None if groups is None else groups[rows])
-                round_folds = self._share(ids, f"folds{next(round_number)}")
+                round_folds, round_order = self._share_folds(ids, f"folds{next(round_number)}")
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
                                                          number_of_folds=n_splits, shuffle=shuffle,
                                                          random_state=seed, folds=round_folds,
-                                                         validation=validation, repeats=repeats)
+                                                         validation=validation, repeats=repeats,
+                                                         fold_order=round_order)
                      for i, c in enumerate(candidates)]
             if rows is None:  # halving rounds on part of the rows are not saved, only the last one
                 for td in tasks:
                     self._set_save(td, save, save_number)
-            if repeats > 1 and all(td.save is None for td in tasks):
-                # one task per configuration x repeat, so the repeats train in parallel; a saving task
-                # keeps every repeat, because its report needs the metrics of all of them
-                tasks = [replace(td, repeat_index=k) for td in tasks for k in range(repeats)]
-                return self._join_repeats(self._evaluate_batch(train_k_folds_mc, tasks, desc), repeats)
+            pieces = self._fold_pieces(len(tasks), n_splits, repeats)
+            if pieces > 1 and all(td.save is None for td in tasks):
+                # each configuration's folds over several tasks, so they train in parallel; a saving task
+                # keeps every fold, because its model and report need all of them
+                ranges = [(int(r[0]), int(r[-1]) + 1) for r in np.array_split(np.arange(n_splits * repeats), pieces)]
+                tasks = [replace(td, fold_range=r) for td in tasks for r in ranges]
+                return self._join_parts(self._evaluate_batch(train_k_folds_mc, tasks, desc), pieces, repeats)
             return self._evaluate_batch(train_k_folds_mc, tasks, desc)
 
         self._results = self._execute(evaluate, np.arange(len(y.array)), n_splits)
@@ -932,21 +967,21 @@ class BaseML(ABC):
             positions = np.full(len(y.array), -1, dtype=np.int64)  # -1 = row not used
             positions[rows], splits = self._time_series_folds(len(rows), n_splits, gap, test_size, max_train_size,
                                                               None if groups is None else groups[rows])
-            return self._share(positions, name), splits
+            return *self._share_folds(positions, name), splits
 
         with stage("Compute folds", operation=f"order rows in time and make {n_splits} walk-forward splits",
                    n_splits=n_splits, holdout_rows=n_rows - len(cv_rows)):
-            folds, time_splits = share_folds(cv_rows, "folds")
+            folds, order, time_splits = share_folds(cv_rows, "folds")
 
         def evaluate(candidates, rows, desc):
-            round_folds, round_splits = folds, time_splits
+            round_folds, round_order, round_splits = folds, order, time_splits
             if rows is not None:  # halving round: the subsample, still in time order
-                round_folds, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
+                round_folds, round_order, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
                                                          number_of_folds=n_splits, shuffle=False,
                                                          random_state=None, folds=round_folds,
                                                          validation=ValidationType.time_series_split,
-                                                         time_splits=round_splits)
+                                                         time_splits=round_splits, fold_order=round_order)
                      for i, c in enumerate(candidates)]
             if rows is None:  # halving rounds on part of the rows are not saved, only the last one
                 for td in tasks:
@@ -1029,19 +1064,13 @@ class BaseML(ABC):
             results = rank(self._results, criteria, self.features.n_selectable)[:1]
         train, test = self._holdout
         X, y, weights = self._training_features(), self.targets.data, self._weights
-        preprocessing = self.features.preprocessing
-        n_columns = self.features.n_selectable
-        schema = self.features.schema if self.features.mixed else None
-        columns_in = list(self.features.columns) if self.features.columns is not None else None
         classes = np.unique(y) if self._stratify_labels(y) is not None else None
         scored = []
         with stage("Score hold-out", operation=f"fit {len(results)} configuration(s) on the rows before the "
                                                 f"hold-out and score them on its {len(test)} rows"):
             for result in results:
-                encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
                 model = clone(_unfitted_model(result.model), safe=False)
-                estimator = full_estimator(clone(model, safe=False), preprocessing, result.features_index, n_columns,
-                                           schema, encoding, encoder_options=self._encoder_options())
+                estimator = self._estimator_for(result, clone(model, safe=False))
                 fit_weighted(estimator, X[train], y[train], None if weights is None else weights[train])
                 pred, proba = estimator.predict(X[test]), None
                 if classes is not None and hasattr(estimator, "predict_proba"):
@@ -1053,8 +1082,7 @@ class BaseML(ABC):
                 out.features_index = result.features_index
                 out.candidate_id = result.candidate_id
                 out.categorical_encoding = getattr(result, "categorical_encoding", None)
-                out.feature_columns, out.schema, out.class_names = columns_in, schema, self.targets.classes
-                out._execution = self._execution
+                self._describe_data(out)
                 out.model = estimator
                 scored.append(out)
         return scored
@@ -1186,7 +1214,7 @@ class BaseML(ABC):
             raise ValueError("top must be a whole number >= 1")
         criteria = self._criteria() if criteria is None else self._metric(criteria)
         values = {id(r): criteria.of(r) for r in self._results}
-        ranked = [r for r in rank(self._results, criteria, self.features.n_selectable)
+        ranked = [r for r in rank(self._results, criteria, self.features.n_selectable, values)
                   if not np.isnan(values[id(r)])]
         if not ranked:
             raise ValueError(f"{criteria.name} can't be computed for any result of the last run "
@@ -1257,6 +1285,23 @@ class BaseML(ABC):
         """Write the last run's execution log (summary + stage tree + every stage) as JSON into log_dir; its path."""
         return self._tracker().log()._save_json_log(self._log_dir)
 
+    def _estimator_for(self, result, model):
+        """`model` as the estimator `result` describes: the recorded preprocessing, its feature
+        subset and its categorical encoding in front, ready to fit on raw rows with every column."""
+        encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
+        schema = self.features.schema if self.features.mixed else None
+        return full_estimator(model, self.features.preprocessing, result.features_index, self.features.n_selectable,
+                              schema, encoding, encoder_options=self._encoder_options())
+
+    def _describe_data(self, result) -> None:
+        """Tell a result about the data it was trained on: column names, schema, class names and
+        the run's execution report (its save_report() adds it)."""
+        result.feature_columns = list(self.features.columns) if self.features.columns is not None else None
+        result.n_columns = self.features.n_selectable
+        result.schema = self.features.schema if self.features.mixed else None
+        result.class_names = self.targets.classes
+        result._execution = self._execution
+
     def refit(self, results):
         """Fit the model of each result in this process so it can be saved or used.
 
@@ -1266,21 +1311,12 @@ class BaseML(ABC):
         raw rows with all columns, so it can be used on new data as is.
         """
         X, y = self._training_features(), self.targets.data
-        preprocessing = self.features.preprocessing
-        n_columns = self.features.n_selectable
-        schema = self.features.schema if self.features.mixed else None
-        columns_in = list(self.features.columns) if self.features.columns is not None else None
         for result in results:
-            result.feature_columns = columns_in
-            result.schema = schema
-            result.class_names = self.targets.classes
-            result._execution = self._execution  # its save_report() adds the run's execution report
+            self._describe_data(result)
             if is_fitted(result.model):
                 continue
             rows = self._train_index if result.validation == ValidationType.train_test_split else slice(None)
-            encoding = getattr(result, "categorical_encoding", None) or self.categorical_encoding
-            estimator = full_estimator(result.model, preprocessing, result.features_index, n_columns, schema,
-                                       encoding, encoder_options=self._encoder_options())
+            estimator = self._estimator_for(result, result.model)
             fit_weighted(estimator, X[rows], y[rows], None if self._weights is None else self._weights[rows])
             result.model = estimator
         return results

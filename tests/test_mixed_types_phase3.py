@@ -178,3 +178,39 @@ def test_gradient_boosting_libraries_on_mixed_data(module, name):
         cls.set(X, y, [model])
         result, = cls.k_folds(3)
     assert result.accuracy > 0.8
+
+
+# ---------------------------------------------------------------- schema bookkeeping
+def test_matrix_index_is_cached_and_matches_the_widths():
+    X, _ = reviews()
+    schema = ColumnSchema.infer(X)
+    widths = [schema.width(i) for i in range(len(schema.columns))]
+    starts = np.cumsum([0] + widths)
+    assert schema.n_matrix == starts[-1]
+    for i in range(len(schema.columns)):
+        assert schema.matrix_index([i]) == list(range(starts[i], starts[i + 1]))
+    assert schema.matrix_index() == list(range(starts[-1]))
+    import dataclasses
+    # the cache is not a field: equality, repr and dataclasses.replace ignore it
+    assert "_matrix_starts" in schema.__dict__
+    assert "_matrix_starts" not in {f.name for f in dataclasses.fields(schema)}
+    assert "_matrix_starts" not in repr(schema)
+
+
+def test_schema_pickled_before_the_cache_still_works():
+    import pickle
+    X, _ = reviews()
+    schema = ColumnSchema.infer(X)
+    expected = schema.encode(X)
+    state = pickle.loads(pickle.dumps(schema))
+    state.__dict__.pop("_matrix_starts", None)  # what an older saved model holds
+    np.testing.assert_array_equal(state.encode(X), expected)
+
+
+def test_text_detection_on_a_large_column_reads_a_sample():
+    r = np.random.default_rng(0)
+    words = ["red", "blue", "green", "small", "large", "fast", "slow", "new"]
+    sentences = pd.Series([" ".join(r.choice(words, 5)) + f" {i}" for i in range(50_000)])
+    codes = pd.Series(r.choice(["a", "b", "c"], 50_000))
+    assert looks_like_text(sentences)
+    assert not looks_like_text(codes)

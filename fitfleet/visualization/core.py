@@ -204,7 +204,8 @@ def _figure_to_png(fig: Figure) -> tuple[bytes, tuple[int, int], list[dict]]:
     canvas.draw()
     rgb = np.asarray(canvas.buffer_rgba())[..., :3]
     buffer = io.BytesIO()
-    Image.fromarray(rgb).save(buffer, format="PNG", dpi=(DPI, DPI), optimize=True)
+    # no optimize=True: its extra compression passes cost more time than the few % of size they save
+    Image.fromarray(rgb).save(buffer, format="PNG", dpi=(DPI, DPI))
     from fitfleet.visualization.hover import collect
     return buffer.getvalue(), (rgb.shape[1], rgb.shape[0]), collect(fig, rgb.shape[1], rgb.shape[0])
 

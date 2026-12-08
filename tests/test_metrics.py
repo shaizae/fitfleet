@@ -144,6 +144,19 @@ def test_filter_by_custom_metric(run):
     assert values == sorted(values, reverse=True)
 
 
+def test_filter_by_computes_a_custom_metric_once_per_result(run):
+    """filter_by ranks with the values it already computed: a custom metric (no cached value
+    in the results) runs once per result, not again inside rank()."""
+    calls = []
+
+    def errors(y, pred, proba, w):
+        calls.append(1)
+        return float((y != pred).sum())
+
+    run.filter_by(Metric("errors", errors, maximize=False), top=3, refit=False)
+    assert len(calls) == len(run.results)
+
+
 def test_filter_by_errors(run):
     with pytest.raises(ValueError, match="top"):
         run.filter_by(C.mcc, top=0)
@@ -245,3 +258,31 @@ def test_regression_results_have_mape(tmp_path):
     zero.set(pd.DataFrame(X), np.r_[0.0, y[1:]], [LinearRegression()])
     with zero:
         assert math.isnan(zero.k_folds(3)[0].mape)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_evaluate_matches_every_metric_definition(weighted):
+    """evaluate() computes precision / recall / F1 in one pass and rmse from mse: the values must
+    be exactly what Metric(member).compute gives, weighted or not, and NaN for no rows."""
+    from fitfleet.results.classification import ClassificationResults
+    from fitfleet.results.regression import RegressionResults
+    rng = np.random.default_rng(0)
+    w = rng.uniform(0.1, 2, 300) if weighted else None
+    y, pred = rng.integers(0, 3, 300), rng.integers(0, 3, 300)
+    pred[:5] = 3  # a class the truth never has: zero_division applies
+    r = ClassificationResults(None)
+    r.evaluate(y, pred, None, w)
+    for name in ("accuracy", "precision", "recall", "f1"):
+        assert r.metrics[name] == Metric(C(name)).compute(y, pred, sample_weight=w)
+    yr = rng.normal(size=300)
+    pr = yr + rng.normal(size=300)
+    rr = RegressionResults(None)
+    rr.evaluate(yr, pr, None, w)
+    for name in ("r2", "mae", "mse", "rmse", "mape"):
+        assert rr.metrics[name] == pytest.approx(Metric(R(name)).compute(yr, pr, sample_weight=w), rel=1e-12)
+    empty = ClassificationResults(None)
+    empty.evaluate(y[:0], pred[:0])
+    assert all(math.isnan(empty.metrics[m]) for m in ("accuracy", "precision", "recall", "f1"))
+    empty = RegressionResults(None)
+    empty.evaluate(yr[:0], pr[:0])
+    assert math.isnan(empty.rmse) and math.isnan(empty.mse)

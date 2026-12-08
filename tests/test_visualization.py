@@ -509,3 +509,11 @@ def test_feature_research_pdf_survives_a_failing_chart(tmp_path, monkeypatch):
     path = research.save_report(tmp_path)[0]
     assert path.exists() and "chart broke" in pdf_text(path)
 
+
+def test_per_model_groups_follow_the_model_order():
+    from fitfleet.visualization.plots.comparison import _per_model
+    frame = pd.DataFrame({"model": ["b", "a", "b", "a", "b"], "score": [1.0, 2.0, 3.0, 4.0, 5.0]})
+    groups = _per_model(frame, "score", ["a", "b", "missing"])
+    np.testing.assert_array_equal(groups[0], [2.0, 4.0])
+    np.testing.assert_array_equal(groups[1], [1.0, 3.0, 5.0])
+    assert groups[2].size == 0

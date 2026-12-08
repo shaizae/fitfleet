@@ -66,6 +66,7 @@ class TrackedTask:
             "model": type(model).__name__ if model is not None else type(task).__name__,
             "params": safe_value(params),
             "n_features": None if features is None else len(features),
+            "fold_range": getattr(task, "fold_range", None),  # k_folds split this configuration's folds
             "location": location_of(traceback.extract_tb(exc.__traceback__)),
             "start": start,
             "duration": round(seconds, 6),

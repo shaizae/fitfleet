@@ -181,3 +181,24 @@ def test_live_postgres():
     finally:
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute(f"DROP TABLE {table}")
+
+
+def test_query_frame_reads_the_column_type_from_its_first_value():
+    """Only the first non-missing value is inspected: a Decimal column with missing values first
+    still becomes numeric, a text column stays text."""
+    from fitfleet.utils.postgres import _query_frame
+
+    class Cursor:
+        description = [types.SimpleNamespace(name="amount"), types.SimpleNamespace(name="city")]
+
+        def execute(self, query, params):
+            pass
+
+        def fetchall(self):
+            return [(None, None), (Decimal("1.5"), "a"), (None, "b"), (Decimal("2"), None)]
+
+    frame = _query_frame(Cursor(), "select", None)
+    assert pd.api.types.is_float_dtype(frame["amount"])
+    np.testing.assert_array_equal(frame["amount"].to_numpy(), [np.nan, 1.5, np.nan, 2.0])
+    assert not pd.api.types.is_numeric_dtype(frame["city"])
+    assert list(frame["city"].dropna()) == ["a", "b"]

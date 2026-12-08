@@ -26,6 +26,7 @@ replace or hide the application's exception.
 """
 from __future__ import annotations
 
+import collections
 import contextvars
 import datetime
 import functools
@@ -415,7 +416,7 @@ class ExecutionTracker:
         self._lock = threading.RLock()
         self._records: dict[str, StageRecord] = {}
         self._children: dict[str | None, list[str]] = {}
-        self._pending: dict[tuple[str | None, str], list[StageRecord]] = {}  # plan(): (parent, name) -> records
+        self._pending: dict[tuple[str | None, str], collections.deque[StageRecord]] = {}  # plan(): (parent, name) -> records
         self._counter = itertools.count(0)
         self._outputs: list[Output] = []
         self.output_errors: list[str] = []
@@ -571,7 +572,7 @@ class ExecutionTracker:
         records = [self._new_record(name, parent_id, module=module) for name in names]
         with self._lock:
             for record in records:
-                self._pending.setdefault((parent_id, record.stage_name), []).append(record)
+                self._pending.setdefault((parent_id, record.stage_name), collections.deque()).append(record)
         return records
 
     def skip(self, name: str, reason: str, parent: str | None = None, module: str = "") -> StageRecord:
@@ -629,7 +630,7 @@ class ExecutionTracker:
         with self._lock:
             queue = self._pending.get((parent_id, name))
             while queue:
-                record = queue.pop(0)
+                record = queue.popleft()
                 if record.status is Status.PENDING:
                     return record
         return None
@@ -738,7 +739,7 @@ class ExecutionTracker:
         if not isinstance(task, dict) or getattr(exc, "__fitfleet_origin__", None):
             return
         try:
-            name = f"Task: {task.get('model', 'task')} #{task.get('candidate_id')}"
+            name = _task_name(task.get("model", "task"), task.get("candidate_id"), task.get("fold_range"))
             record = self.record(name, Status.FAILED, parent=parent, module=task.get("module", ""),
                                  operation=task.get("operation", "train one configuration"),
                                  duration=task.get("duration"), start=task.get("start"), pid=task.get("pid"),
@@ -759,7 +760,9 @@ class ExecutionTracker:
             pids.add(info[0])
             worker_seconds += info[2]
             if self.task_records:
-                self.record(f"Task: {getattr(result, 'name', 'task')} #{getattr(result, 'candidate_id', '?')}",
+                start_fold, sizes = getattr(result, "fold_start", None), getattr(result, "fold_sizes", None)
+                folds = None if start_fold is None or sizes is None else (start_fold, start_fold + len(sizes))
+                self.record(_task_name(getattr(result, "name", "task"), getattr(result, "candidate_id", "?"), folds),
                             Status.PASSED, parent=parent_id, module="fitfleet.workers",
                             operation="train one configuration", start=info[1], duration=round(info[2], 6),
                             pid=info[0])
@@ -858,3 +861,12 @@ def execution(name: str, module: str = "", operation: str = "", metadata: dict[s
         return
     with ExecutionTracker(name, module=module, operation=operation, metadata=metadata, **tracker_kwargs) as tracker:
         yield tracker
+
+
+def _task_name(model: str, candidate_id, fold_range=None) -> str:
+    """'Task: <model> #<configuration>', plus its folds (1-based) when k_folds split the configuration."""
+    name = f"Task: {model} #{candidate_id}"
+    if fold_range is None:
+        return name
+    start, stop = fold_range
+    return f"{name} (fold {start + 1})" if stop - start == 1 else f"{name} (folds {start + 1}-{stop})"

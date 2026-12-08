@@ -2,6 +2,7 @@
 import gc
 import json
 import os
+import re
 import threading
 import time
 import weakref
@@ -474,10 +475,13 @@ def test_process_pool_run_records_worker_processes(iris, monkeypatch):
         run.k_folds(3)
     assert run._execution is t
     batch = next(r for r in t.records() if r.stage_name.startswith("Train batch"))
-    assert batch.status is Status.PASSED and batch.metadata["tasks"] == 3
+    # 3 configurations on 2 workers: each configuration's 3 folds split into one task per fold
+    assert batch.status is Status.PASSED and batch.metadata["tasks"] == 9
     assert os.getpid() not in batch.metadata["worker_pids"]
     tasks = [r for r in t.records() if r.stage_name.startswith("Task:")]
-    assert len(tasks) == 3 and all(r.parent_stage_id == batch.stage_id for r in tasks)
+    assert len(tasks) == 9 and all(r.parent_stage_id == batch.stage_id for r in tasks)
+    assert sorted(r.stage_name for r in tasks) == [f"Task: LogisticRegression #{c} (fold {k})"
+                                                   for c in range(3) for k in (1, 2, 3)]
     assert all(r.pid in batch.metadata["worker_pids"] and r.execution_id == t.execution_id for r in tasks)
     names = [r.stage_name for r in t.log().subtree(by_name(t, "k_folds"))]
     assert names[:4] == ["k_folds", "Share data with workers", "Compute folds", "Search (grid search)"]
@@ -491,7 +495,8 @@ def test_worker_failure_names_the_configuration_process_and_location(iris, monke
             run.set(X, y, [LogisticRegression(max_iter=300), BrokenClassifier()])
             run.k_folds(3)
     (cause,) = t.log().root_causes()
-    assert cause.stage_name == "Task: BrokenClassifier #1"
+    # k_folds split each configuration into one task per fold: the name says which fold failed first
+    assert re.fullmatch(r"Task: BrokenClassifier #1 \(fold [123]\)", cause.stage_name)
     assert cause.location.startswith("test_tracking.py:") and cause.location.endswith("in fit")
     assert cause.pid != os.getpid()
     task = cause.metadata["task"]
