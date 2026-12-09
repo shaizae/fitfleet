@@ -6,6 +6,12 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 
 ## Unreleased
 
+### Added
+- README badges: tests, coverage and the PyPI version. CI updates the coverage badge on every push to master
+  (`scripts/coverage_badge.py` writes `coverage.json` to the `badges` branch, shown through shields.io).
+- The minimum coverage (90%) moved from the CI command to `pyproject.toml` (`[tool.coverage.report] fail_under`),
+  so `pytest --cov` enforces it locally too.
+
 ### Changed
 - Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/utils/runs.py` and its row-splitting
   helpers to `fitfleet/splitting.py` (`BaseML` still has every method); duplicated helpers merged (the proba

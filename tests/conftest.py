@@ -82,9 +82,18 @@ _cap_process_limit()
 
 @pytest.fixture(autouse=True)
 def close_worker_pools():
-    """Stop every worker pool a test started (a later use simply starts a new one)."""
+    """Stop every worker pool a test started (a later use simply starts a new one).
+
+    An idle pool is shut down gracefully, so its workers exit normally and coverage saves what
+    they ran (pyproject.toml, concurrency = multiprocessing): BaseML.close() terminates them,
+    and a killed worker's coverage is lost. A pool with tasks still running (a test that
+    failed mid-run) is terminated, as before, so this can't hang."""
     yield
     for owner in list(_POOL_OWNERS):
+        pool = owner._pool
+        if pool is not None and not pool._cache:  # _cache: the tasks not finished yet
+            pool.close()
+            pool.join()
         owner.close()
     _POOL_OWNERS.clear()
 

@@ -1,5 +1,9 @@
 # fitfleet
 
+[![tests](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml)
+[![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/shaizae/fitfleet/badges/coverage.json)](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml)
+[![PyPI](https://img.shields.io/pypi/v/fitfleet)](https://pypi.org/project/fitfleet/)
+
 A scikit-learn package for running many tests in multiprocessing with minimal garbage creation:
 every model x feature subset x hyper-parameter combination, scored on the same splits, best ones refitted.
 
@@ -475,6 +479,7 @@ Renamed in 0.2: `fetchers` -> `features`, `fetcher_selection()` -> `feature_sele
 
 ```
 pytest                              # unit tests (load tests are skipped)
+pytest --cov --cov-report=term      # + coverage; fails below the minimum in pyproject.toml (as CI does)
 pytest --run-load -m load -s        # CPU load tests, a few minutes, prints a CPU timeline
 python -m benchmarks.bench          # timing / memory benchmark
 ```
