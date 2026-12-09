@@ -24,8 +24,8 @@ def fitted_result(results_type):
         y, model = X @ [1.0, 2.0, 3.0], LinearRegression()
     model.fit(X[:30], y[:30])
     result = results_type(model)
-    result.set_test(X[30:], y[30:])
-    result.predict()
+    proba = model.predict_proba(X[30:]) if hasattr(model, "predict_proba") else None
+    result.evaluate(y[30:], model.predict(X[30:]), proba)
     result.validation = ValidationType.train_test_split
     return result
 

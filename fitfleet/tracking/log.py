@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fitfleet.tracking.core import Status, StageRecord
+from fitfleet.tracking.core import Status, StageRecord, format_duration
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -48,14 +48,6 @@ def _moment(value: str | datetime.datetime | None) -> datetime.datetime | None:
         return None
     moment = datetime.datetime.fromisoformat(value) if isinstance(value, str) else value
     return moment if moment.tzinfo is not None else moment.astimezone()
-
-
-def _seconds(value: float | None) -> str:
-    if value is None:
-        return "-"
-    if value < 1:
-        return f"{value * 1000:.0f} ms"
-    return f"{value:.2f} s"
 
 
 class ExecutionLog:
@@ -314,7 +306,7 @@ class ExecutionLog:
                     lines.append(f"   Also stopped: {', '.join(stopped)}")
                 if details:
                     lines.append(f"   Stage ID: {r.stage_id}  pid {r.pid}  thread {r.thread}  "
-                                 f"duration {_seconds(r.duration)}")
+                                 f"duration {format_duration(r.duration, missing='-')}")
                     if r.metadata:
                         lines.append(f"   Metadata: {json.dumps(r.metadata, default=str)}")
                     if r.traceback:
@@ -371,7 +363,7 @@ class ExecutionLog:
         width = min(max((len(label) for label, _ in rows), default=0), 70)
         out = []
         for label, node in rows:
-            line = f"{label:<{width}}  {node.status.value:<9} {_seconds(node.duration):>9}"
+            line = f"{label:<{width}}  {node.status.value:<9} {format_duration(node.duration, missing='-'):>9}"
             if reasons and node.status is not Status.PASSED and node.status is not Status.RUNNING and node.reason:
                 if node.status is not Status.FAILED or node.is_root_cause:
                     line += f"  {node.reason[:120]}"
@@ -423,7 +415,7 @@ class ExecutionLog:
             lines.append(f"  metadata     : {json.dumps(record.metadata, default=str, indent=2)}")
         kids = self.children(record)
         if kids:
-            lines.append(f"  children     : " + ", ".join(f"{k.stage_name} ({k.status.value})" for k in kids))
+            lines.append("  children     : " + ", ".join(f"{k.stage_name} ({k.status.value})" for k in kids))
         if record.traceback:
             lines.append("  traceback:")
             lines += ["    " + t for t in record.traceback.splitlines()]

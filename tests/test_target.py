@@ -15,7 +15,7 @@ def test_target_encoding():
     assert set(target.data) == {0, 1, 2}
     assert np.issubdtype(target.data.dtype, np.integer)
 
-    assert set(target.decrypt_map.keys()) == {"bird", "cat", "dog", }
+    assert list(target.classes) == ["bird", "cat", "dog"]
 
 
 def test_pop_target_data():
@@ -29,20 +29,6 @@ def test_pop_target_data():
     assert np.array_equal(target.show_original_data, np.array(["a", "c", "e"]))
 
 
-def test_iter():
-    target = Target()
-
-    target.load_new_data(
-        np.array(["cat", "dog", "cat", "bird"])
-    )
-
-    expected = target.data.tolist()
-
-    result = list(target)
-
-    assert result == expected
-
-
 def test_show_original_data_before_loading_is_none():
     assert Target().show_original_data is None
 
@@ -53,7 +39,7 @@ def test_regression_target_is_not_encoded():
     target.load_new_data(values)
     np.testing.assert_array_equal(target.data, values)
     assert target.data.dtype == float
-    assert target.decrypt_map is None
+    assert target.classes is None
     np.testing.assert_array_equal(target.show_original_data, values)
 
 

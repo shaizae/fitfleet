@@ -10,7 +10,6 @@ from sklearn.tree import DecisionTreeClassifier
 
 from fitfleet import Classification, FeatureResearch, FilteringCriteriaClassification, Regression, ReportFormat
 from fitfleet.results.experiment import ExperimentReport, _add_execution
-from fitfleet.visualization import VisualizationManager
 from fitfleet.visualization.core import VisualizationReport, VisualizationResult, VizStatus
 from fitfleet.visualization.pdf import PdfReport
 

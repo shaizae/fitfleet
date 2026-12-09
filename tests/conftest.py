@@ -8,7 +8,6 @@ import matplotlib
 matplotlib.use("Agg")
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-import uuid
 
 from fitfleet.features import Features
 import pandas as pd
@@ -22,19 +21,6 @@ from fitfleet.utils import create_shared_memory
 import numpy as np
 from sklearn.linear_model import LinearRegression, Ridge
 from fitfleet.regression import Regression
-
-RANDOM_STATE = 42
-
-SPLIT_TRAIN_SIZE = 100
-SPLIT_TEST_SIZE = 50
-
-K_FOLDS = 5
-LEAVE_ONE_OUT_FOLDS = 150
-
-FEATURE_INDEXES = [0, 1, 2, 3]
-
-IRIS_SAMPLES = 150
-
 
 @pytest.fixture
 def iris_data():
@@ -128,14 +114,6 @@ def classifier(iris_data):
 
 
 @pytest.fixture
-def shared_array():
-    arr = np.arange(20).reshape(5, 4)
-    shm = create_shared_memory(arr, f"test_{uuid.uuid4().hex[:12]}")
-    yield shm, arr
-    shm.unlink()
-
-
-@pytest.fixture
 def features_with_data(iris_data):
     df, _ = iris_data
     f = Features()
@@ -149,26 +127,6 @@ class DummyModel:
 
     def predict_proba(self, X):
         return np.zeros((len(X), 2))
-
-
-@pytest.fixture
-def logistic_model():
-    from sklearn.linear_model import LogisticRegression
-
-    return LogisticRegression(
-        max_iter=500,
-        random_state=RANDOM_STATE
-    )
-
-
-@pytest.fixture
-def train_indexes():
-    return list(range(SPLIT_TRAIN_SIZE))
-
-
-@pytest.fixture
-def test_indexes():
-    return list(range(SPLIT_TRAIN_SIZE, SPLIT_TRAIN_SIZE + SPLIT_TEST_SIZE))
 
 
 @pytest.fixture

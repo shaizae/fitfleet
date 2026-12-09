@@ -297,13 +297,6 @@ def test_classification_target_is_label_encoded():
     assert (research.targets.show_original_data == labels.to_numpy()).all()
 
 
-def test_regression_target_is_not_encoded():
-    Xr, yr = make_regression(50, 3, random_state=RANDOM_STATE)
-    research = FeatureResearch(Xr, yr)
-    assert research.targets.classes is None
-    np.testing.assert_allclose(research.targets.data, yr)
-
-
 def test_column_types_survive_features_storage():
     X, y = crafted_classification()
     research = FeatureResearch(X, y)

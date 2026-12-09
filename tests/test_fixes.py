@@ -134,19 +134,6 @@ def test_brute_force_refuses_huge_search():
         cls.brute_force_features()
 
 
-def test_pool_is_reused_and_closed():
-    cls = Classification()
-    cls.set(*iris(), [LogisticRegression(max_iter=500)])
-    cls.k_folds(3)
-    pool = cls._pool
-    cls.train_test_split()
-    assert cls._pool is pool
-    cls.close()
-    assert cls._pool is None
-    cls.k_folds(3)  # starts a fresh pool after close()
-    cls.close()
-
-
 def test_runs_use_unique_shared_memory_names():
     cls = Classification()
     cls.set(*iris(), [LogisticRegression(max_iter=500)])

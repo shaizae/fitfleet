@@ -227,7 +227,8 @@ class PdfReport:
     def build_html(self, path: str | Path, visualizations: VisualizationReport | None = None,
                    identifiers: dict[str, str] | None = None) -> Path:
         """Write the same report as one self-contained HTML file (figures embedded) to `path`."""
-        from fitfleet.visualization.html import render_report, write_atomic
+        from fitfleet.utils.files import write_atomic
+        from fitfleet.visualization.html import render_report
         page = render_report(self, visualizations or VisualizationReport(), identifiers or {})
         return write_atomic(Path(path), page)
 

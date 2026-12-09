@@ -22,8 +22,6 @@ from __future__ import annotations
 import base64
 import html
 import json
-import os
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 
 from fitfleet.visualization.core import DPI, VisualizationReport
@@ -313,22 +311,6 @@ def data_table(header: Iterable[Any], rows: Iterable[Iterable[Any]], cell_html: 
     body = "".join("<tr>" + "".join(f"<td>{c if cell_html else _e(c)}</td>" for c in row) + "</tr>"
                    for row in rows)
     return f'<div class="scroll"><table class="data"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
-
-
-def write_atomic(path: Path, text: str) -> Path:
-    """Write `text` to `path` via a temporary file, so a failure never leaves a truncated report."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + ".part")
-    try:
-        partial.write_text(text, encoding="utf-8")
-        os.replace(partial, path)
-    finally:
-        if partial.exists():
-            try:
-                partial.unlink()
-            except OSError:
-                pass
-    return path
 
 
 # ---------------------------------------------------------------------------- PdfReport -> HTML

@@ -339,7 +339,8 @@ class FeatureResearch:
         q1, q3 = X.quantile(0.25), X.quantile(0.75)
         iqr = q3 - q1
         outliers = ((X < q1 - 1.5 * iqr) | (X > q3 + 1.5 * iqr)).sum()
-        return pd.DataFrame({"mean": X.mean(),"min":X.min(),"max":X.max(),"median":X.median(), "std": X.std(), "skew": X.skew(), "kurtosis": X.kurt(),
+        return pd.DataFrame({"mean": X.mean(), "min": X.min(), "max": X.max(), "median": X.median(),
+                             "std": X.std(), "skew": X.skew(), "kurtosis": X.kurt(),
                              "outlier_pct": outliers / X.notna().sum().replace(0, np.nan) * 100})
 
     # ------------------------------------------------- feature vs target (univariate)
@@ -665,7 +666,7 @@ class FeatureResearch:
         (random_probe: the `noise` drop reason and the noise line on the chart), training the instance's
         `model` once per fold. The thresholds are the instance's correlation_threshold,
         missing_threshold and leakage_threshold."""
-        from fitfleet.visualization.html import write_atomic
+        from fitfleet.utils.files import write_atomic
         report_format = ReportFormat.parse(report_format)
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
@@ -683,6 +684,18 @@ class FeatureResearch:
             paths.append(path)
         return paths
 
+    def _combined_ranking(self, importance: pd.DataFrame) -> pd.DataFrame:
+        """report() with the permutation importance of random_probe() added, ranked by mean_rank: the
+        average rank of f_score, mutual_information and permutation_importance (1 = best)."""
+        ranking = self.report(importance=False)
+        ranking.insert(ranking.columns.get_loc("rank_f_score"), "permutation_importance",
+                       importance["importance"])
+        ranking["rank_permutation_importance"] = ranking["permutation_importance"].rank(ascending=False,
+                                                                                        na_option="bottom")
+        rank_cols = [c for c in ranking.columns if c.startswith("rank_")]
+        ranking["mean_rank"] = ranking[rank_cols].mean(axis=1)
+        return ranking.drop(columns=rank_cols).sort_values("mean_rank")
+
     def _report_content(self, created: datetime.datetime) -> list[tuple[str, object]]:
         """The report as (kind, payload) items, rendered by _pdf_elements() and _html_page():
         title, p (paragraph), pre (code line), small (small code block), h2, h3, space (points),
@@ -692,38 +705,10 @@ class FeatureResearch:
         missing_threshold, leakage_threshold = self.missing_threshold, self.leakage_threshold
 
         importance = self.random_probe()
-        ranking = self.report(importance=False)
-        ranking.insert(ranking.columns.get_loc("rank_f_score"), "permutation_importance",
-                       importance["importance"])
-        ranking["rank_permutation_importance"] = ranking["permutation_importance"].rank(ascending=False,
-                                                                                        na_option="bottom")
-        rank_cols = [c for c in ranking.columns if c.startswith("rank_")]
-        ranking["mean_rank"] = ranking[rank_cols].mean(axis=1)
-        ranking = ranking.drop(columns=rank_cols).sort_values("mean_rank")
+        ranking = self._combined_ranking(importance)
         recommended = self._recommend(missing_threshold, correlation_threshold, importance)
         leaks = self.leakage_check(leakage_threshold)
-
-        def table(frame: pd.DataFrame | pd.Series, empty: str) -> tuple[str, str]:
-            if len(frame) == 0:
-                return ("p", empty)
-            return ("small", frame.to_string(float_format=lambda v: f"{v:.4f}"))
-
-        def chart(draw, name: str) -> tuple[str, object]:
-            """The chart drawn by draw() as PNG bytes; if drawing fails, a note instead (the report goes
-            on without it)."""
-            fig = None
-            try:
-                fig = draw()
-                width, height = (v * 72 for v in fig.get_size_inches())
-                buffer = io.BytesIO()
-                fig.savefig(buffer, format="png", dpi=150, bbox_inches="tight")
-                return ("chart", (buffer.getvalue(), width, height, name))
-            except Exception as e:
-                logging.getLogger("fitfleet.visualization").warning("chart %s failed: %s", name, e)
-                return ("p", f"Chart {name} could not be drawn ({type(e).__name__}: {e}).")
-            finally:
-                if fig is not None:
-                    plt.close(fig)
+        table, chart = _table_item, _chart_item
 
         quality = self.missing_report()
         quality = quality[quality["missing"] > 0]
@@ -776,6 +761,31 @@ class FeatureResearch:
         rows, columns = self.features.data.shape
         return (f"FeatureResearch(task={self.task!r}, rows={rows}, columns={columns}, "
                 f"numeric={len(self.numeric_features)}, cv={self.cv})")
+
+
+def _table_item(frame: pd.DataFrame | pd.Series, empty: str) -> tuple[str, str]:
+    """A report item for a table: the table as text, or the `empty` paragraph when it has no rows."""
+    if len(frame) == 0:
+        return ("p", empty)
+    return ("small", frame.to_string(float_format=lambda v: f"{v:.4f}"))
+
+
+def _chart_item(draw, name: str) -> tuple[str, object]:
+    """A report item for the chart draw() returns, as PNG bytes; if drawing fails, a note instead (the
+    report goes on without it)."""
+    fig = None
+    try:
+        fig = draw()
+        width, height = (v * 72 for v in fig.get_size_inches())
+        buffer = io.BytesIO()
+        fig.savefig(buffer, format="png", dpi=150, bbox_inches="tight")
+        return ("chart", (buffer.getvalue(), width, height, name))
+    except Exception as e:
+        logging.getLogger("fitfleet.visualization").warning("chart %s failed: %s", name, e)
+        return ("p", f"Chart {name} could not be drawn ({type(e).__name__}: {e}).")
+    finally:
+        if fig is not None:
+            plt.close(fig)
 
 
 def _pdf_elements(items: list[tuple[str, object]]) -> list:

@@ -250,18 +250,28 @@ def _location(exc: BaseException) -> str | None:
     task = getattr(exc, "fitfleet_task", None)
     if isinstance(task, dict) and task.get("location"):
         return task["location"]
-    frames = tb_module.extract_tb(exc.__traceback__) if exc.__traceback__ is not None else []
-    if not frames:
-        return None
-    frame = frames[-1]
-    return f"{os.path.basename(frame.filename)}:{frame.lineno} in {frame.name}"
+    return location_of(tb_module.extract_tb(exc.__traceback__) if exc.__traceback__ is not None else [])
 
 
 def location_of(frames: list[tb_module.FrameSummary]) -> str | None:
+    """'file.py:line in function' of the last of `frames` (None when there are none)."""
     if not frames:
         return None
     frame = frames[-1]
     return f"{os.path.basename(frame.filename)}:{frame.lineno} in {frame.name}"
+
+
+def format_duration(seconds: float | None, missing: str = "") -> str:
+    """'350 ms', '12.40 s' or '3.5 min' (from 2 minutes on); `missing` when there is no duration."""
+    if seconds is None:
+        return missing
+    if seconds < 1:
+        return f"{seconds * 1000:.0f} ms"
+    if seconds < 120:
+        return f"{seconds:.2f} s"
+    return f"{seconds / 60:.1f} min"
+
+
 
 
 def _project_location(exc: BaseException) -> str | None:

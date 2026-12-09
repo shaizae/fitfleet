@@ -5,7 +5,6 @@ from itertools import islice
 import numpy as np
 from sklearn.base import clone
 from sklearn.feature_selection import SelectKBest
-from sklearn.model_selection import KFold
 from threadpoolctl import threadpool_limits
 
 from fitfleet.utils import force_gc, ValidationType, features_unpackage
@@ -27,13 +26,12 @@ def _single_threaded(model):
     return model
 
 
-def _strip_fitted_model(result, original_model, features_index, candidate_id=None, train_data=None):
-    """Ship back metrics and predictions only; the fitted model is the bulk of the
-    pickle. BaseML.refit() rebuilds it in the parent for the results you keep."""
-    result.model = original_model
-    result.features_index = features_index
-    result.candidate_id = candidate_id
-    if train_data is not None and train_data.encoding_searched:
+def _strip_fitted_model(result, train_data: TrainData):
+    """Ship back metrics and predictions only (`result.model` is the unfitted clone; the fitted model
+    is the bulk of the pickle). BaseML.refit() rebuilds it in the parent for the results you keep."""
+    result.features_index = train_data.features_index
+    result.candidate_id = train_data.candidate_id
+    if train_data.encoding_searched:
         result.categorical_encoding = train_data.encoding
     return result
 
@@ -178,7 +176,7 @@ def train_test_split_mc(train_data: TrainData):
     result.fit_time = fit_time
     if save:
         _save_finished(result, train_data, estimator)
-    return _strip_fitted_model(result, result.model, train_data.features_index, train_data.candidate_id, train_data)
+    return _strip_fitted_model(result, train_data)
 
 
 def _fold_splits(train_data: KFoldsTrainData):
@@ -192,11 +190,6 @@ def _fold_splits(train_data: KFoldsTrainData):
 
 def _every_fold_split(train_data: KFoldsTrainData):
     """(train, test) row indexes of every fold of the task, repeat 1's first."""
-    if train_data.folds is None:  # direct call without precomputed folds
-        kf = KFold(n_splits=train_data.number_of_folds, shuffle=train_data.shuffle,
-                   random_state=train_data.random_state if train_data.shuffle else None)
-        yield from kf.split(np.empty(train_data.target.shape[0]))
-        return
     folds = train_data.folds.array
     # the stable sort order of the ids, precomputed by the run (None: sorted here, once per task)
     order = None if train_data.fold_order is None else train_data.fold_order.array
@@ -266,12 +259,7 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     if train_data.time_splits is not None:  # walk-forward: training grows split by split
         result.train_sizes = np.array(train_sizes, dtype=np.int64)
 
-    if train_data.validation is not None:
-        result.validation = train_data.validation
-    elif train_data.number_of_folds == train_data.target.shape[0]:
-        result.validation = ValidationType.leave_one_out
-    else:
-        result.validation = ValidationType.k_folds
+    result.validation = train_data.validation
     if train_data.save is not None:
         # like refit(): the saved model is fitted on every row (not counted in fit_time)
         estimator = _full_estimator(train_data)
@@ -279,7 +267,7 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
         fit_weighted(estimator, features_unpackage(train_data.features, every_row), y,  # a copy, not a view
                      _weights(train_data, every_row))
         _save_finished(result, train_data, estimator)
-    return _strip_fitted_model(result, result.model, train_data.features_index, train_data.candidate_id, train_data)
+    return _strip_fitted_model(result, train_data)
 
 
 def select_k_best_many(algorithm, features: np.ndarray, target: np.ndarray, ks) -> list:

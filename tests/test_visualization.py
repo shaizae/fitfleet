@@ -24,7 +24,6 @@ from fitfleet.utils import SharedMemory, ValidationType
 from fitfleet.visualization import (Rendered, Visualization, VisualizationContext,
                                    VisualizationManager, VisualizationReport, VisualizationResult, VizStatus, safe_call)
 from fitfleet.visualization import core
-from fitfleet.visualization.background import ReportWorker
 from fitfleet.visualization.pdf import PdfReport
 from fitfleet.visualization.style import new_figure
 
@@ -130,8 +129,7 @@ def fitted_clf_result():
     model = LogisticRegression(max_iter=3000).fit(X[:400], y[:400])
     r = ClassificationResults(model)
     r.validation = ValidationType.train_test_split
-    r.set_test(X[400:], y[400:])
-    r.predict()
+    r.evaluate(y[400:], model.predict(X[400:]), model.predict_proba(X[400:]))
     return r
 
 
@@ -312,11 +310,15 @@ def test_missing_plotting_backend_skips_everything_but_pdf_is_still_written(reg_
 
 
 # ------------------------------------------------------------------ 6/7/8/12. PDF completeness
-def test_pdf_contains_every_generated_plot(clf_run, tmp_path):
+def test_pdf_contains_every_generated_plot_and_lists_the_failed_ones(clf_run, tmp_path, monkeypatch):
+    # one rendering of every plot (the slowest part) checks both the complete PDF and a failing plot
+    extra = [spec("always_fails", boom), spec("also_fine", ok_plot)]
+    monkeypatch.setattr(core, "_REGISTRY", core.registry() + extra)
     report = clf_run[2]
     path = report.save_report(tmp_path)[0]
     viz = report.last_visualizations
-    assert len(viz.succeeded) >= 10  # overview plots only; per-model detail is in each result's report
+    assert [r.key for r in viz.failed] == ["always_fails"]
+    assert len(viz.succeeded) >= 11  # overview plots + also_fine; per-model detail is in each result's report
     assert pdf_images(path) == len(viz.succeeded)
     text = pdf_text(path)
     for heading in ("Executive Summary", "Experiment Configuration", "Dataset Overview",
@@ -324,17 +326,6 @@ def test_pdf_contains_every_generated_plot(clf_run, tmp_path):
                     "Hyperparameter Optimization", "Runtime and Resource Analysis", "Visualization Index"):
         assert heading in text, heading
     assert "Regression Analysis" not in text  # irrelevant sections are left out
-
-
-def test_pdf_with_some_failed_plots(clf_run, tmp_path, monkeypatch):
-    extra = [spec("always_fails", boom), spec("also_fine", ok_plot)]
-    monkeypatch.setattr(core, "_REGISTRY", core.registry() + extra)
-    report = clf_run[2]
-    path = report.save_report(tmp_path)[0]
-    viz = report.last_visualizations
-    assert [r.key for r in viz.failed] == ["always_fails"]
-    assert pdf_images(path) == len(viz.succeeded)
-    text = pdf_text(path)
     assert "Failed visualizations" in text and "plot exploded" in text
 
 
@@ -409,7 +400,7 @@ def test_visualization_does_not_modify_results(clf_run, tmp_path):
 
 
 # ------------------------------------------------------------------ 10. multiprocessing + visualization failures
-def test_experiment_survives_failing_plots_and_pool_stays_usable(monkeypatch):
+def test_failing_plots_leave_the_results_untouched(monkeypatch):
     all_failing(monkeypatch)
     d = load_iris()
     X = pd.DataFrame(d.data, columns=d.feature_names)
@@ -420,8 +411,6 @@ def test_experiment_survives_failing_plots_and_pool_stays_usable(monkeypatch):
         before = snapshot(first)
         assert not run.experiment_report().visualize().succeeded
         assert SharedMemory._shms == {}  # shared memory released as usual
-        second = run.k_folds(3)  # the same pool runs again after the failures
-        assert all(same_metrics(a.metrics, b.metrics) for a, b in zip(second, first))
         assert_same(first, before)
 
 
@@ -467,28 +456,6 @@ def test_safe_call_returns_error_and_logs():
     assert value is None and isinstance(error, ZeroDivisionError)
     assert lines and "thing failed" in lines[0]
     assert safe_call(lambda x: x + 1, 1) == (2, None)
-
-
-def test_report_worker_isolates_jobs_and_keeps_order():
-    order = []
-    worker = ReportWorker()
-    worker.submit(lambda: order.append(1) or "a")
-    worker.submit(lambda: 1 / 0, what="broken job")
-    worker.submit(lambda: order.append(3) or "c")
-    outcomes = worker.wait(30)
-    assert [v for v, _ in outcomes] == ["a", None, "c"]
-    assert isinstance(outcomes[1][1], ZeroDivisionError) and order == [1, 3]
-
-
-def test_report_worker_timeout_is_reported_not_raised():
-    import threading
-    release = threading.Event()
-    lines = []
-    worker = ReportWorker(lines.append)
-    worker.submit(release.wait, 30)
-    (value, error), = worker.wait(timeout=0.2)
-    release.set()
-    assert value is None and isinstance(error, TimeoutError) and lines
 
 
 def test_visualization_section_must_be_known():

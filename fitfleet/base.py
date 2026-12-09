@@ -1,4 +1,3 @@
-import datetime as dt
 import multiprocessing
 import os
 import sys
@@ -6,9 +5,7 @@ import uuid
 import warnings
 import weakref
 from abc import ABC, abstractmethod
-from dataclasses import replace
-from functools import partial, wraps
-from itertools import count
+from functools import partial
 from multiprocessing.pool import Pool
 from pathlib import Path
 from typing import Any
@@ -17,22 +14,23 @@ import numpy as np
 import pandas as pd
 from pandas import DataFrame, Series
 from sklearn.base import BaseEstimator, clone
-from sklearn.model_selection import GroupShuffleSplit, TimeSeriesSplit, train_test_split as sk_train_test_split
+from sklearn.model_selection import GroupShuffleSplit, train_test_split as sk_train_test_split
 from tqdm import tqdm
 
 from fitfleet.encoding import ENCODING_PARAM, ENCODINGS, MAX_ONEHOT
 from fitfleet.features import Features
 from fitfleet.metrics import Metric, resolve as resolve_metric
+from fitfleet.utils.runs import RunsMixin
 from fitfleet.schema import ColumnSchema, id_like_columns, to_pandas
 from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features, rank,
                             successive_halving)
 from fitfleet.significance import DEFAULT_ALPHA, compare_to_best
+from fitfleet.splitting import SplittingMixin
 from fitfleet.target import Target
-from fitfleet.tracking import TrackedTask, current_stage, execution, stage, tracked
-from fitfleet.workers import init_worker, train_k_folds_mc, train_test_split_mc, select_k_best_many
-from fitfleet.train_data import TrainData, KFoldsTrainData, SaveSettings, fit_weighted, full_estimator, weight_key
-from fitfleet.utils import ReportFormat, Sound, ValidationType, is_fitted, create_shared_memory, cleanup_shared_memory, run_block_name, \
-    SharedMemory
+from fitfleet.tracking import TrackedTask, current_stage, stage, tracked
+from fitfleet.workers import init_worker, select_k_best_many
+from fitfleet.train_data import TrainData, fit_weighted, full_estimator, weight_key
+from fitfleet.utils import Sound, ValidationType, is_fitted, create_shared_memory, run_block_name, SharedMemory
 from fitfleet.utils.feature_selection import brute_force, fill_missing, select_k_best_columns
 from fitfleet.utils.postgres import read_postgres
 from fitfleet.utils.sound import play_wav
@@ -43,23 +41,7 @@ from fitfleet.utils.sound import play_wav
 _MP_CONTEXT = multiprocessing.get_context("spawn")
 
 
-def _tracked_run(name: str, operation: str):
-    """Track a training run: a stage of the active execution, or an execution of its own (kept in
-    `self._execution`, console off) when nothing is tracked. Failures are recorded and re-raised."""
-    def decorate(method):
-        @wraps(method)
-        def wrapper(self, *args, **kwargs):
-            arguments = {k: v for k, v in kwargs.items() if isinstance(v, (int, float, bool, str))}
-            arguments.update({f"arg{i}": v for i, v in enumerate(args) if isinstance(v, (int, float, bool, str))})
-            with execution(name, module=__name__, operation=operation, console=False,
-                           metadata={**self._run_metadata(), **arguments}) as tracker:
-                self._execution = tracker
-                return method(self, *args, **kwargs)
-        return wrapper
-    return decorate
-
-
-class BaseML(ABC):
+class BaseML(RunsMixin, SplittingMixin, ABC):
     """Runs every model x feature subset x hyper-parameter combination in a process pool.
 
     The pool is created on first use and reused by later runs on the same object
@@ -529,8 +511,8 @@ class BaseML(ABC):
     def _task(self, candidate: Candidate, candidate_id: int, X: SharedMemory, y: SharedMemory,
               preprocessing: list) -> TrainData:
         td = self._train_data[candidate.model].copy()
-        td.set_features_and_targets(X, y)
-        td.set_features_selection(list(candidate.features) if candidate.features is not None else None)
+        td.features, td.target = X, y
+        td.features_index = list(candidate.features) if candidate.features is not None else None
         td.preprocessing = preprocessing
         td.candidate_id = candidate_id
         td.weights = self._weights_shared
@@ -660,393 +642,6 @@ class BaseML(ABC):
         results.sort(key=lambda r: (r.candidate_id, getattr(r, "repeat_index", 0) or 0,
                                     getattr(r, "fold_start", 0) or 0))
         return results
-
-    # ------------------------------------------------------------------ splitting
-    def _stratify_labels(self, y: np.ndarray):
-        """Labels to stratify on, or None (regression)."""
-        return None
-
-    @abstractmethod
-    def _make_splitter(self, n_splits: int, shuffle: bool, seed, y: np.ndarray = None, groups: np.ndarray = None):
-        """The scikit-learn splitter for k_folds; a group splitter when `groups` is not None."""
-        ...
-
-    @staticmethod
-    def _shared_seed(shuffle: bool, random_state):
-        """One seed for all tasks, so every model is scored on the same folds."""
-        if not shuffle:
-            return None
-        return random_state if random_state is not None else int(np.random.randint(2 ** 31 - 1))
-
-    def _split_rows(self, ratio: float, y: np.ndarray, groups: np.ndarray = None):
-        rows = np.arange(len(y))
-        if groups is not None:  # ratio = fraction of the groups that go to training
-            splitter = GroupShuffleSplit(n_splits=1, train_size=ratio, random_state=self.random_state)
-            return next(splitter.split(rows, y, groups))
-        stratify = self._stratify_labels(y)
-        try:
-            return sk_train_test_split(rows, train_size=ratio, random_state=self.random_state, stratify=stratify)
-        except ValueError:
-            if stratify is None:
-                raise
-            # a class too small to appear on both sides: fall back to a plain split
-            return sk_train_test_split(rows, train_size=ratio, random_state=self.random_state)
-
-    def _fold_ids(self, n_splits: int, shuffle: bool, seed, y: np.ndarray, groups: np.ndarray = None) -> np.ndarray:
-        n = len(y)
-        if groups is not None:
-            groups = np.unique(groups, return_inverse=True)[1]  # codes 0..k-1 of the groups present
-            if n_splits == groups.max() + 1:  # leave-one-group-out: every group is its own fold
-                return groups.astype(np.int64)
-        elif n_splits == n:  # leave-one-out: every row is its own fold
-            return np.arange(n)
-        ids = np.empty(n, dtype=np.int64)
-        splitter = self._make_splitter(n_splits, shuffle, seed, y, groups)
-        for fold, (_, test) in enumerate(splitter.split(np.zeros(n), y, groups)):
-            ids[test] = fold
-        return ids
-
-    @staticmethod
-    def _repeat_seeds(seed, repeats: int) -> list:
-        """One shuffle seed per repeat: the first is `seed` (so repeats=1 makes the folds it always
-        made), the others are drawn from it."""
-        if repeats == 1 or seed is None:
-            return [seed] * repeats
-        rng = np.random.default_rng(seed)
-        return [seed] + [int(s) for s in rng.integers(2 ** 31 - 1, size=repeats - 1)]
-
-    def _repeated_fold_ids(self, n_splits: int, shuffle: bool, seeds: list, y: np.ndarray,
-                           groups: np.ndarray = None) -> np.ndarray:
-        """Fold id of every row: shape (n_rows,) for one repeat, (repeats, n_rows) for several."""
-        if len(seeds) == 1:
-            return self._fold_ids(n_splits, shuffle, seeds[0], y, groups)
-        return np.stack([self._fold_ids(n_splits, shuffle, s, y, groups) for s in seeds])
-
-    @staticmethod
-    def _time_series_folds(n_rows: int, n_splits: int, gap: int, test_size: int | None,
-                           max_train_size: int | None, groups: np.ndarray = None):
-        """(time position of every row, splits) for a time series split. Without groups the position
-        is the row's index; with groups it is the group's order of first appearance, so a group
-        (e.g. one day) is never split. splits[k] = (train_start, train_stop, test_start, test_stop)
-        of split k in positions, from scikit-learn's TimeSeriesSplit."""
-        positions = np.arange(n_rows) if groups is None else pd.factorize(np.asarray(groups))[0]
-        n_positions = int(positions.max()) + 1
-        splitter = TimeSeriesSplit(n_splits=n_splits, gap=gap, test_size=test_size, max_train_size=max_train_size)
-        splits = [(train[0], train[-1] + 1, test[0], test[-1] + 1)
-                  for train, test in splitter.split(np.zeros(n_positions))]
-        return positions.astype(np.int64), np.array(splits, dtype=np.int64)
-
-    @staticmethod
-    def _time_series_min_steps(n_splits: int, gap: int, test_size: int | None) -> int:
-        """Fewest time steps (rows, or groups with groups) TimeSeriesSplit can split: every split
-        needs at least one training step before its gap and test block."""
-        n = n_splits + 1
-        while n - gap - n_splits * (test_size or n // (n_splits + 1)) <= 0:
-            n += 1
-        return n
-
-    # ------------------------------------------------------------------ runs
-    @_tracked_run("train_test_split", "train and score every configuration on one train / test split")
-    @cleanup_shared_memory
-    def train_test_split(self, ratio: float = 0.8, save: SaveSettings | None = None):
-        """ratio = fraction of rows used for training (0.8 -> 80% train, 20% test).
-
-        save: a SaveSettings; each configuration's fitted model and report are written by its
-        worker as soon as that configuration is trained, so you don't wait for the whole run (see
-        _save_settings). None (the default) saves nothing."""
-        if not 0 < ratio < 1:
-            raise ValueError("ratio (fraction of rows used for training) must be between 0 and 1")
-        self._start_run()
-        save = self._save_settings(save, "train_test_split")
-        save_number = count(1)
-        X, y = self._share_data()
-        with stage("Split rows", operation=f"split rows {ratio:.0%} train / {1 - ratio:.0%} test"):
-            train_index, test_index = self._split_rows(ratio, y.array, self._groups)
-        self._train_index = train_index
-        preprocessing = self.features.preprocessing
-
-        def evaluate(candidates, rows, desc):
-            # a halving round trains on part of the training rows; the test rows stay the same
-            train = train_index if rows is None else rows
-            tasks = []
-            for i, candidate in enumerate(candidates):
-                td = self._task(candidate, i, X, y, preprocessing)
-                td.set_indexes(train, test_index)
-                if rows is None:  # halving rounds on part of the rows are not saved, only the last one
-                    self._set_save(td, save, save_number)
-                tasks.append(td)
-            return self._evaluate_batch(train_test_split_mc, tasks, desc)
-
-        self._results = self._execute(evaluate, np.sort(train_index), n_splits=5)
-        self._training_finished()
-        return self._results
-
-    @_tracked_run("k_folds", "train and score every configuration with k-fold cross-validation")
-    @cleanup_shared_memory
-    def k_folds(self, n_splits: int = 5, shuffle: bool = True, save: SaveSettings | None = None,
-                repeats: int = 1):
-        """Score every configuration with n_splits-fold cross-validation.
-
-        repeats: run the cross-validation this many times, each time with the rows shuffled into
-        new folds (every model still gets the same folds). Each result pools the predictions of
-        every repeat, so its metrics are steadier, and has repeats * n_splits fold scores, which
-        makes the significance test of experiment_report() and filter_by(tied=True) much more
-        reliable. Needs shuffle=True; costs repeats times the training.
-
-        save: a SaveSettings; each configuration's model (fitted on all rows, as refit() does) and
-        report are written by its worker as soon as that configuration is scored (see
-        _save_settings). None (the default) saves nothing."""
-        if n_splits <= 1:
-            raise ValueError("n_splits must be greater than 1")
-        if n_splits > len(self.targets.data):
-            raise ValueError("n_splits must be less than dataset size")
-        groups = self._groups
-        if groups is not None and n_splits > self.n_groups:
-            raise ValueError(f"n_splits ({n_splits}) can't be more than the number of groups ({self.n_groups})")
-        leave_one_out = n_splits == len(self.targets.data)
-        if isinstance(repeats, bool) or not isinstance(repeats, (int, np.integer)) or repeats < 1:
-            raise ValueError("repeats must be a whole number >= 1")
-        if repeats > 1 and not shuffle:
-            raise ValueError("repeats > 1 needs shuffle=True: without shuffling every repeat makes the same folds")
-        if repeats > 1 and (leave_one_out or (groups is not None and n_splits == self.n_groups)):
-            raise ValueError("repeats > 1 needs k_folds: leave-one-out and leave-one-group-out always make "
-                             "the same folds")
-        if leave_one_out and self._search.strategy == "halving" and self._feature_search is None:
-            raise ValueError("halving search needs k_folds or train_test_split, not leave-one-out")
-        self._start_run()
-        save = self._save_settings(save, "leave_one_out" if leave_one_out else "k_folds")
-        save_number = count(1)
-        X, y = self._share_data()
-        seed = self._shared_seed(shuffle, self.random_state)
-        seeds = self._repeat_seeds(seed, repeats)
-        # Folds are computed once here, so every model is scored on identical folds.
-        what = f"assign every row to one of {n_splits} folds" + (f", {repeats} times" if repeats > 1 else "")
-        with stage("Compute folds", operation=what, n_splits=n_splits, repeats=repeats):
-            folds, order = self._share_folds(self._repeated_fold_ids(n_splits, shuffle, seeds, y.array, groups),
-                                             "folds")
-        validation = ValidationType.leave_one_out if leave_one_out else ValidationType.k_folds
-        preprocessing = self.features.preprocessing
-        round_number = count(1)
-
-        def evaluate(candidates, rows, desc):
-            round_folds, round_order = folds, order
-            if rows is not None:  # halving round: fold ids for these rows only, -1 = row not used
-                ids = np.full(folds.shape, -1, dtype=np.int64)
-                ids[..., rows] = self._repeated_fold_ids(n_splits, shuffle, seeds, y.array[rows],
-                                                         None if groups is None else groups[rows])
-                round_folds, round_order = self._share_folds(ids, f"folds{next(round_number)}")
-            tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
-                                                         number_of_folds=n_splits, shuffle=shuffle,
-                                                         random_state=seed, folds=round_folds,
-                                                         validation=validation, repeats=repeats,
-                                                         fold_order=round_order)
-                     for i, c in enumerate(candidates)]
-            if rows is None:  # halving rounds on part of the rows are not saved, only the last one
-                for td in tasks:
-                    self._set_save(td, save, save_number)
-            pieces = self._fold_pieces(len(tasks), n_splits, repeats)
-            if pieces > 1 and all(td.save is None for td in tasks):
-                # each configuration's folds over several tasks, so they train in parallel; a saving task
-                # keeps every fold, because its model and report need all of them
-                ranges = [(int(r[0]), int(r[-1]) + 1) for r in np.array_split(np.arange(n_splits * repeats), pieces)]
-                tasks = [replace(td, fold_range=r) for td in tasks for r in ranges]
-                return self._join_parts(self._evaluate_batch(train_k_folds_mc, tasks, desc), pieces, repeats)
-            return self._evaluate_batch(train_k_folds_mc, tasks, desc)
-
-        self._results = self._execute(evaluate, np.arange(len(y.array)), n_splits)
-        self._training_finished()
-        return self._results
-
-    def leave_one_out(self, save: SaveSettings | None = None):
-        """k_folds with one row per fold. save: a SaveSettings, as in k_folds."""
-        if self._groups is not None:
-            raise ValueError("set() got groups: use leave_one_group_out(), which keeps each group together")
-        return self.k_folds(n_splits=len(self.targets.data), save=save)
-
-    def leave_one_group_out(self, save: SaveSettings | None = None):
-        """k_folds with one fold per group: each group is tested by models trained on all the others.
-        Needs groups in set(). save: a SaveSettings, as in k_folds."""
-        if self._groups is None:
-            raise ValueError("leave_one_group_out needs groups: pass groups= to set()")
-        return self.k_folds(n_splits=self.n_groups, shuffle=False, save=save)
-
-    # ------------------------------------------------------------------ saving while training
-    def _save_settings(self, save: SaveSettings | None, validation: str) -> SaveSettings | None:
-        """The SaveSettings the workers get: the user's, with this run's folder, columns and class
-        names filled in; None when there is nothing to save.
-
-        Files go to save.folder/<Task>_<validation>_<date>_<run id>/<NNNN>_<Model>/: the model
-        (model_*.joblib, load it with fitfleet.load) and the report (report_*.pdf / .html), the same
-        files result.save_results() writes. NNNN numbers the configurations in the order they were
-        sent; each result's `saved_files` lists its files. With halving search only the last round
-        (all rows) is saved; with forward / backward selection every subset tried is saved.
-        Saving costs time: one more fit per configuration for k_folds (on all rows) and the plots of
-        every report. A failed save is logged and listed in `save_errors`; it never stops the run."""
-        self.save_folder = None
-        if save is None:
-            return None
-        if not isinstance(save, SaveSettings):
-            raise TypeError(f"save must be a SaveSettings, not {type(save).__name__}")
-        folder = (Path(save.folder) / f"{type(self).__name__}_{validation}_"
-                                  f"{dt.datetime.now():%Y-%m-%d_%H-%M-%S}_{self._run_id}")
-        folder.mkdir(parents=True, exist_ok=True)
-        self.save_folder = folder
-        columns = self.features.columns
-        classes = self.targets.classes
-        return replace(save, folder=str(folder), n_columns=self.features.n_selectable,
-                       feature_columns=None if columns is None else list(columns),
-                       class_names=None if classes is None else list(classes))
-
-    @staticmethod
-    def _set_save(td: TrainData, save: SaveSettings | None, number) -> None:
-        if save is not None:
-            td.save = save
-            td.save_name = f"{next(number):04d}_{td.name}"
-
-    @_tracked_run("time_series_split", "train and score every configuration on time-ordered splits")
-    @cleanup_shared_memory
-    def time_series_split(self, n_splits: int = 5, gap: int = 0, test_size: int | None = None,
-                          max_train_size: int | None = None, holdout: int | float = 0,
-                          save: SaveSettings | None = None):
-        """Walk-forward validation (scikit-learn's TimeSeriesSplit): the rows must be in time order
-        (set(..., time=) sorts them). Split k trains on everything before its test block and tests
-        on the next block, so a model never sees the future. The first block is only trained on.
-
-        gap: rows left out between the training rows and the test block of each split.
-        test_size: rows in each test block (default: n_rows // (n_splits + 1)).
-        max_train_size: train on at most this many of the latest rows (default: all earlier rows).
-        holdout: the newest rows (an int) or share of the rows (a float below 1) kept out of every
-        split; after the run, score_holdout() fits configurations on the rows before them (minus
-        `gap`) and scores them there once - a last check on data no choice was made with.
-        With groups in set(), a group is one time step (e.g. a day or a week): groups are ordered
-        by first appearance, never split, and gap / test_size / max_train_size / holdout count groups.
-
-        For classification every split's training rows must hold at least two classes; a class a
-        split tests but never trained on gives a warning. Result.fold_metrics() scores each split,
-        oldest first, and also gives its training rows.
-
-        save: a SaveSettings, as in k_folds; each configuration's saved model is fitted on every
-        row, hold-out included, as refit() does (score_holdout() fits on the rows before it)."""
-        if n_splits <= 1:
-            raise ValueError("n_splits must be greater than 1")
-        if gap < 0:
-            raise ValueError("gap must be 0 or more")
-        if test_size is not None and self._search.strategy == "halving" and self._feature_search is None:
-            raise ValueError("halving search trains on fewer rows each round: leave test_size at None")
-        groups = self._groups
-        n_rows = len(self.targets.data)
-        self._warn_time_order()
-        steps = np.arange(n_rows) if groups is None else pd.factorize(groups)[0]  # time step of every row
-        n_steps = int(steps.max()) + 1
-        n_holdout = self._holdout_steps(holdout, n_steps)
-        first_holdout = n_steps - n_holdout
-        cv_rows = np.flatnonzero(steps < first_holdout)
-        if n_holdout and not (steps < first_holdout - gap).any():
-            raise ValueError(f"gap={gap} leaves no rows to train on before the hold-out")
-        # checked before training starts: TimeSeriesSplit raises when the splits don't fit
-        positions, splits = self._time_series_folds(len(cv_rows), n_splits, gap, test_size, max_train_size,
-                                                    None if groups is None else groups[cv_rows])
-        self._check_time_series_classes(cv_rows, positions, splits)
-        min_steps = self._time_series_min_steps(n_splits, gap, test_size)
-        min_rows = self._search.min_rows
-        if (self._search.strategy == "halving" and self._feature_search is None and groups is None
-                and min_rows is not None and min_rows < min_steps):
-            raise ValueError(f"halving min_rows={min_rows} is too few for {n_splits} time series splits with "
-                             f"gap={gap}: use min_rows >= {min_steps}")
-        self._start_run()
-        save = self._save_settings(save, "time_series_split")
-        save_number = count(1)
-        self._holdout = None
-        if n_holdout:
-            self._holdout = (np.flatnonzero(steps < first_holdout - gap), np.flatnonzero(steps >= first_holdout))
-        X, y = self._share_data()
-        preprocessing = self.features.preprocessing
-        round_number = count(1)
-
-        def share_folds(rows, name):
-            positions = np.full(len(y.array), -1, dtype=np.int64)  # -1 = row not used
-            positions[rows], splits = self._time_series_folds(len(rows), n_splits, gap, test_size, max_train_size,
-                                                              None if groups is None else groups[rows])
-            return *self._share_folds(positions, name), splits
-
-        with stage("Compute folds", operation=f"order rows in time and make {n_splits} walk-forward splits",
-                   n_splits=n_splits, holdout_rows=n_rows - len(cv_rows)):
-            folds, order, time_splits = share_folds(cv_rows, "folds")
-
-        def evaluate(candidates, rows, desc):
-            round_folds, round_order, round_splits = folds, order, time_splits
-            if rows is not None:  # halving round: the subsample, still in time order
-                round_folds, round_order, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
-            tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
-                                                         number_of_folds=n_splits, shuffle=False,
-                                                         random_state=None, folds=round_folds,
-                                                         validation=ValidationType.time_series_split,
-                                                         time_splits=round_splits, fold_order=round_order)
-                     for i, c in enumerate(candidates)]
-            if rows is None:  # halving rounds on part of the rows are not saved, only the last one
-                for td in tasks:
-                    self._set_save(td, save, save_number)
-            return self._evaluate_batch(train_k_folds_mc, tasks, desc)
-
-        self._results = self._execute(evaluate, cv_rows, n_splits, min_steps)
-        self._training_finished()
-        return self._results
-
-    def _warn_time_order(self):
-        """time_series_split() on rows that may not be in time order: warn (set(time=) sorts them)."""
-        if self._time is not None:
-            if self._groups is None and len(np.unique(self._time)) < len(self._time):
-                warnings.warn("several rows share a time: rows of the same time can land on both sides of a "
-                              "split - pass groups=<the time> to set() to keep each time step together",
-                              stacklevel=4)
-        elif self._unsorted_dates:
-            column = self._unsorted_dates[0]
-            warnings.warn(f"date column {column!r} goes back in time from one row to the next: "
-                          f"time_series_split() needs rows in time order - use set(..., time={column!r}), "
-                          f"which sorts them", stacklevel=4)
-
-    @staticmethod
-    def _holdout_steps(holdout, n_steps: int) -> int:
-        """time_series_split(holdout=) as a number of time steps (rows, or groups)."""
-        if isinstance(holdout, bool) or not isinstance(holdout, (int, float, np.integer, np.floating)):
-            raise TypeError("holdout must be a number of rows (an int) or a share of the rows (a float below 1)")
-        if isinstance(holdout, (float, np.floating)):
-            if not 0 <= holdout < 1:
-                raise ValueError("holdout as a share of the rows (a float) must be at least 0 and below 1")
-            holdout = max(1, int(round(holdout * n_steps))) if holdout else 0
-        holdout = int(holdout)
-        if holdout < 0 or holdout >= n_steps:
-            raise ValueError(f"holdout must be 0 or more and less than the {n_steps} time steps, not {holdout}")
-        return holdout
-
-    def _check_time_series_classes(self, rows: np.ndarray, positions: np.ndarray, splits: np.ndarray):
-        """Classification: every split must train on two classes or more; warn when a split tests a
-        class it never trained on (common at the start of a time series)."""
-        y = self._stratify_labels(self.targets.data)
-        if y is None:
-            return
-        y = np.asarray(y)[rows]
-        classes = self.targets.classes
-
-        def name(c):
-            label = classes[c] if classes is not None else c
-            return label.item() if isinstance(label, np.generic) else label  # 0.0, not np.float64(0.0)
-
-        unseen = []
-        for k, (train_start, train_stop, test_start, test_stop) in enumerate(splits, start=1):
-            trained = np.unique(y[(positions >= train_start) & (positions < train_stop)])
-            if len(trained) < 2:
-                raise ValueError(f"time series split {k} trains only on class {name(trained[0])!r}: a model can't "
-                                 f"learn from one class - use fewer splits or a smaller test_size, so the "
-                                 f"first training block is bigger")
-            tested = np.unique(y[(positions >= test_start) & (positions < test_stop)])
-            missing = np.setdiff1d(tested, trained)
-            if len(missing):
-                unseen.append(f"split {k}: {[name(c) for c in missing]}")
-        if unseen:
-            warnings.warn(f"some splits test classes their training rows don't have, so those rows can't be "
-                          f"predicted right ({'; '.join(unseen)}) - fewer splits make the training blocks bigger",
-                          stacklevel=4)
 
     def score_holdout(self, results=None, criteria=None) -> list:
         """Score configurations on the hold-out of the last time_series_split(holdout=...).

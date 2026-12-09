@@ -21,7 +21,8 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, TextIO
 
-from fitfleet.tracking.core import Status, StageRecord
+from fitfleet.tracking.core import Status, StageRecord, format_duration
+from fitfleet.utils.files import write_atomic
 
 if TYPE_CHECKING:
     from fitfleet.tracking.core import ExecutionTracker
@@ -29,16 +30,6 @@ if TYPE_CHECKING:
 
 LABEL = {Status.PENDING: "PLAN", Status.RUNNING: "START", Status.PASSED: "PASS", Status.FAILED: "FAIL",
          Status.SKIPPED: "SKIP", Status.CANCELLED: "CANCEL"}
-
-
-def _duration(seconds: float | None) -> str:
-    if seconds is None:
-        return ""
-    if seconds < 1:
-        return f"{seconds * 1000:.0f} ms"
-    if seconds < 120:
-        return f"{seconds:.2f} s"
-    return f"{seconds / 60:.1f} min"
 
 
 class Output:
@@ -93,11 +84,7 @@ class ConsoleOutput(Output):
             except UnicodeEncodeError:  # print() to a console that can't show some character
                 target(text.encode("ascii", "replace").decode("ascii"))
             return
-        try:
-            target.write(text + "\n")
-        except UnicodeEncodeError:
-            encoding = getattr(target, "encoding", None) or "ascii"
-            target.write(text.encode(encoding, "replace").decode(encoding) + "\n")
+        write_safely(text, target)
         flush = getattr(target, "flush", None)
         if flush is not None:
             flush()
@@ -117,7 +104,7 @@ class ConsoleOutput(Output):
             return
         line = f"{self._prefix(record)}{LABEL[record.status]:<6} {record.stage_name}"
         if record.duration is not None:
-            line += f" ({_duration(record.duration)})"
+            line += f" ({format_duration(record.duration)})"
         if record.status in (Status.FAILED, Status.SKIPPED, Status.CANCELLED) and record.reason:
             line += f" - {record.reason}"
         if record.status is Status.FAILED and record.is_root_cause and record.location:
@@ -263,14 +250,9 @@ class SummaryFiles(Output):
     def execution_finished(self, tracker: ExecutionTracker, log: ExecutionLog) -> None:
         self.json_path.parent.mkdir(parents=True, exist_ok=True)
         document = {"summary": log.summary_dict(), "stages": [r.to_dict() for r in log.records]}
-        _atomic_write(self.json_path, json.dumps(document, indent=2, default=str, ensure_ascii=False))
-        _atomic_write(self.text_path, log._summary_text(details=True) + "\n\n" + log._tree(glyphs=True) + "\n")
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    partial = path.with_name(path.name + ".part")
-    partial.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(partial, path)
+        write_atomic(self.json_path, json.dumps(document, indent=2, default=str, ensure_ascii=False), newline="\n")
+        write_atomic(self.text_path, log._summary_text(details=True) + "\n\n" + log._tree(glyphs=True) + "\n",
+                     newline="\n")
 
 
 class MemoryOutput(Output):

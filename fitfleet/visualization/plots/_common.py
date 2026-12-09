@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from fitfleet.metrics import fold_slices
 from fitfleet.visualization.core import SkipVisualization
 
 if TYPE_CHECKING:
@@ -38,17 +39,15 @@ def leaderboard(ctx: VisualizationContext) -> pd.DataFrame:
 
 def fold_scores(ctx: VisualizationContext, view: ResultView) -> np.ndarray | None:
     """The ranking metric on each fold of a k-fold result (folds are stored in order), or None."""
-    sizes = view.fold_sizes
-    if sizes is None or view.y_true is None or view.y_pred is None:
+    if view.y_true is None or view.y_pred is None:
         return None
-    sizes = np.asarray(sizes, dtype=int)
-    if len(sizes) < 2 or sizes.sum() != len(view.y_true) or sizes.min() < 2:
+    folds = fold_slices(view.fold_sizes, len(view.y_true))
+    if folds is None:
         return None
-    bounds = np.concatenate([[0], np.cumsum(sizes)])
     proba, weights = view.proba, view.sample_weight
-    scores = np.array([ctx.metric_score(view.y_true[a:b], view.y_pred[a:b], None if proba is None else proba[a:b],
-                                        sample_weight=None if weights is None else weights[a:b])
-                       for a, b in zip(bounds[:-1], bounds[1:])], dtype=float)
+    scores = np.array([ctx.metric_score(view.y_true[f], view.y_pred[f], None if proba is None else proba[f],
+                                        sample_weight=None if weights is None else weights[f])
+                       for f in folds], dtype=float)
     return None if np.isnan(scores).all() else scores
 
 

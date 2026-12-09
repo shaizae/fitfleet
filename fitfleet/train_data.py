@@ -138,7 +138,7 @@ class SaveSettings:
 @dataclass(slots=True)
 class TrainData:
     model: Any
-    results_type: BaseResults
+    results_type: type[BaseResults]
     features: SharedMemory = None
     target: SharedMemory = None
     train_index: list[int] = None
@@ -175,21 +175,6 @@ class TrainData:
         # index lists) is shared, never mutated in place, so a shallow copy is enough.
         return replace(self, model=clone(self.model, safe=False))
 
-    def set_features_and_targets(self, features: SharedMemory, target: SharedMemory):
-        self.features = features
-        self.target = target
-
-    def set_indexes(self, train_index: list[int], test_index: list[int]):
-        self.train_index = train_index
-        self.test_index = test_index
-
-    def set_features_selection(self, indexes: list[int]):
-        self.features_index = indexes
-
-    def fit(self, train_features: np.ndarray, train_target: np.ndarray):
-        self.model.fit(train_features, train_target)
-        return self.model
-
     def cost(self) -> float:
         """Rough relative cost, used to start the most expensive tasks first."""
         params = self.get_model_params()
@@ -207,8 +192,7 @@ class KFoldsTrainData(TrainData):
     number_of_folds: int = 0
     shuffle: bool = True
     random_state: int = None
-    # fold id of every row, computed once in the parent so every task uses the same
-    # folds. None -> the worker builds a KFold itself (direct calls, older code).
+    # fold id of every row, computed once in the parent so every task uses the same folds
     folds: SharedMemory = None
     validation: ValidationType = None
     # time series split: `folds` holds the time position of every row (-1 = not used) and row k

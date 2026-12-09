@@ -52,7 +52,7 @@ class SharedMemory:
         """Register a block by name; raises ValueError if the name is already registered."""
         with SharedMemory._lock:
             if shm.shm.name in SharedMemory._shms:
-                raise ValueError(f"{shm.shm.name} is already exists")
+                raise ValueError(f"{shm.shm.name} already exists")
             SharedMemory._shms[shm.shm.name] = shm
 
     @staticmethod
@@ -175,7 +175,7 @@ def create_shared_memory(arr: np.ndarray, name: str) -> SharedMemory:
     Raises ValueError if the name is already in use and MemoryError if /dev/shm is too small.
     """
     if SharedMemory.validate(name):
-        raise ValueError(f"{name} is already exists")
+        raise ValueError(f"{name} already exists")
     check_shared_memory_space(arr.nbytes)
     memory = shared_memory.SharedMemory(create=True, size=arr.nbytes, name=name)
     shared_array = np.ndarray(arr.shape, dtype=arr.dtype, buffer=memory.buf)

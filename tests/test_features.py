@@ -92,24 +92,6 @@ def test_pop_index_after_a_scaler_pops_both_arrays():
     np.testing.assert_array_equal(features.raw_data, data.drop([3, 4]).values)
 
 
-def test_iter():
-    features = Features()
-
-    data = pd.DataFrame({
-        "a": [1, 2, 3],
-        "b": [4, 5, 6]
-    })
-
-    features.load_new_data(data)
-
-    rows = list(features)
-
-    assert len(rows) == 3
-
-    for i, row in enumerate(rows):
-        np.testing.assert_array_equal(row, features.data[i])
-
-
 def test_standard_scaler(features_with_data):
     features_with_data.standard_scaler()
     np.testing.assert_allclose(features_with_data.data.mean(axis=0), 0.0, atol=1e-10)
@@ -187,20 +169,12 @@ def test_load_new_data_resets_preprocessing(features_with_data):
 @pytest.mark.parametrize("bounds", [(0, 1), (-1, 2)])
 def test_min_max_scaler(features_with_data, bounds):
     features_with_data.min_max_scaler(*bounds)
-    assert (features_with_data.min(), features_with_data.max()) == bounds
+    assert (features_with_data.data.min(), features_with_data.data.max()) == bounds
 
 
 def test_min_max_scaler_rejects_reversed_bounds(features_with_data):
     with pytest.raises(ValueError, match="min_val must be less than max_val"):
         features_with_data.min_max_scaler(3, 1)
-
-
-def test_summary_statistics():
-    features, _ = small_features()
-    values = np.array([[1, 4], [2, 5], [3, 6]])
-    assert features.min() == 1 and features.max() == 6 and features.median() == 3.5
-    assert features.mean() == values.mean()
-    assert np.isclose(features.std(), values.std())
 
 
 @pytest.mark.parametrize("new", [np.ones((2, 2)), np.ones((3, 1)), np.ones((3, 2, 2))],

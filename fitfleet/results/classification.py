@@ -3,17 +3,12 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from functools import partial
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
-import matplotlib.pyplot as plt
 import numpy as np
-from sklearn.metrics import classification_report
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
-from sklearn.metrics import precision_recall_fscore_support, roc_curve, auc
-from sklearn.preprocessing import label_binarize
-from sklearn.utils.multiclass import unique_labels
+from sklearn.metrics import classification_report, precision_recall_fscore_support
 
-from fitfleet.metrics import Metric
+from fitfleet.metrics import Metric, proba_classes
 from fitfleet.results.base import BaseResults
 from fitfleet.utils.enums import FilteringCriteriaClassification
 
@@ -50,7 +45,7 @@ class ClassificationResults(BaseResults):
     is_classification = True
 
     def __init__(self, model: BaseEstimator) -> None:
-        """Wrap the classifier `model`; all metrics start at 0."""
+        """Wrap the classifier `model`; the metrics start at 0 (ROC AUC and log loss at NaN) until evaluate()."""
         super().__init__(model)
         self._predict_score = None
         self._accuracy: float = 0
@@ -108,38 +103,17 @@ class ClassificationResults(BaseResults):
 
     def _proba_classes(self) -> np.ndarray | None:
         """The class each predict_proba column belongs to, or None if that can't be told."""
-        proba, y = self._predict_score, self._target_test
-        if proba is None or y is None or np.ndim(proba) != 2:
-            return None
-        k = np.shape(proba)[1]
-        try:
-            classes = getattr(self.model, "classes_", None)  # a Pipeline delegates to its final step
-        except Exception:  # noqa: BLE001 - unfitted models may raise anything here
-            classes = None
-        if classes is not None and len(classes) == k:
-            return np.asarray(classes)
-        seen = np.unique(y)
-        if len(seen) == k:
-            return seen
-        if np.issubdtype(seen.dtype, np.integer) and seen.min() >= 0 and seen.max() < k:
-            return np.arange(k)  # label-encoded targets: column i = class i (aligned by the workers)
-        return None
+        return proba_classes(self._predict_score, self._target_test, self.model)
 
     def _extra_metric_functions(self):
         """Every other built-in classification metric (fitfleet.metrics); those that don't apply are left out."""
         return [(c.value, partial(Metric(c).of, self)) for c in FilteringCriteriaClassification
                 if c.value not in self.metrics]
 
-    def predict(self) -> None:
-        """Predict features_test (with probabilities when the model has predict_proba), then evaluate()."""
-        pred = self.model.predict(self.features_test)
-        proba = self.model.predict_proba(self.features_test) if hasattr(self.model, "predict_proba") else None
-        self.evaluate(self.target_test, pred, proba)
-
     def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
                  sample_weight: np.ndarray | None = None) -> None:
         """Store the predictions, class probabilities `proba` and row weights, compute the (weighted)
-        metrics and drop features_test."""
+        metrics."""
         self._target_test = y_true
         self._pred_test = y_pred
         self._predict_score = proba
@@ -151,66 +125,6 @@ class ClassificationResults(BaseResults):
         self._roc_auc = _ROC_AUC.compute(y_true, y_pred, proba, classes, sample_weight)
         self._roc_auc_ovr = _ROC_AUC_OVR.compute(y_true, y_pred, proba, classes, sample_weight)
         self._log_loss = _LOG_LOSS.compute(y_true, y_pred, proba, classes, sample_weight)
-        self._features_test = None
-
-    def plot_confusion_matrix(self, labels: np.ndarray | list | None = None,
-                              normalize: Literal["true", "pred", "all"] | None = None, show: bool = True) -> None:
-        """
-        normalize: None, 'true', 'pred', 'all'
-        labels defaults to the classes in the order confusion_matrix uses (otherwise the axes would show 0..k-1).
-        """
-        if labels is None:
-            labels = unique_labels(self.target_test, self._pred_test)
-        cm = confusion_matrix(self.target_test, self._pred_test, labels=labels, normalize=normalize)
-
-        disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=labels)
-        disp.plot(cmap="Blues", values_format=".2f" if normalize else "d")
-        plt.title(f"Confusion Matrix - {self.name}")
-        if show:
-            plt.show()
-
-    def plot_roc_curve(self, show: bool = True) -> None:
-        """
-        Works for binary classification.
-        For multiclass, you’d need binarization (handled below).
-        Binary curves pass pos_label (the second class) since the labels need not be 0/1 (e.g. "no"/"yes").
-        Does nothing when there are no predicted probabilities.
-        """
-        if self._predict_score is None:
-            return
-        classes = np.unique(self.target_test)
-
-        if len(classes) == 2:
-            fpr, tpr, _ = roc_curve(self.target_test, self._predict_score[:, 1], pos_label=classes[1])
-            roc_auc = auc(fpr, tpr)
-
-            plt.plot(fpr, tpr, label=f"AUC = {roc_auc:.3f}")
-            plt.plot([0, 1], [0, 1], linestyle="--")
-            plt.xlabel("False Positive Rate")
-            plt.ylabel("True Positive Rate")
-            plt.title(f"ROC Curve - {self.name}")
-            plt.legend()
-            if show:
-                plt.show()
-            return
-
-        y_test_bin = label_binarize(self.target_test, classes=classes)
-
-        plt.figure()
-
-        for i in range(len(classes)):
-            fpr, tpr, _ = roc_curve(y_test_bin[:, i], self._predict_score[:, i])
-            roc_auc = auc(fpr, tpr)
-
-            plt.plot(fpr, tpr, label=f"Class {classes[i]} (AUC={roc_auc:.2f})")
-
-        plt.plot([0, 1], [0, 1], linestyle="--")
-        plt.xlabel("False Positive Rate")
-        plt.ylabel("True Positive Rate")
-        plt.title(f"Multiclass ROC - {self.name}")
-        plt.legend()
-        if show:
-            plt.show()
 
     def _report_title(self) -> str:
         """The title of this result's PDF / HTML report."""
@@ -237,7 +151,7 @@ class ClassificationResults(BaseResults):
         yield f"Precision: {self.precision:.4f}"
         yield f"Recall   : {self.recall:.4f}"
         yield f"F1 Score : {self.f1:.4f}"
-        yield f" validation type: {self.validation}"
+        yield f"Validation type: {self.validation}"
         extra = self.extra_metrics
         if extra:
             yield ""

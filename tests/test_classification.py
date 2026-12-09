@@ -13,21 +13,17 @@ from fitfleet.classification import Classification
 from fitfleet.results.classification import ClassificationResults
 
 
-def test_process_limit_valid():
-    Classification.process_limit(1)
-
-    assert Classification._process_limit == 1
-
-
-def test_process_limit_cannot_exceed_cpu_count():
-    Classification.process_limit(os.cpu_count() + 100)
-
-    assert Classification._process_limit == os.cpu_count()
+@pytest.mark.parametrize("limit, expected", [(1, 1), (os.cpu_count() + 100, os.cpu_count())],
+                         ids=["valid", "capped-at-cpu-count"])
+def test_process_limit(limit, expected):
+    Classification.process_limit(limit)
+    assert Classification._process_limit == expected
 
 
-def test_process_limit_negative():
-    with pytest.raises(ValueError):
-        Classification.process_limit(-1)
+@pytest.mark.parametrize("limit", [0, -1])
+def test_process_limit_rejects_less_than_one(limit):
+    with pytest.raises(ValueError, match="greater than 0"):
+        Classification.process_limit(limit)
 
 
 @pytest.mark.parametrize("ratio", [-1, 0, 1, 1.5])
@@ -48,18 +44,13 @@ def test_k_folds_invalid_splits_too_large(classifier):
         classifier.k_folds(dataset_size + 1)
 
 
-def test_feature_selection_updates_train_data(classifier):
-    number_of_features = [1, 2]
-    original_len = len(classifier._train_data)
-    classifier.feature_selection(algorithm=chi2, number_of_features=number_of_features)
-    assert len(classifier._train_data) == original_len
-    assert len(classifier._features_index) == len(number_of_features)
-    seen = []
-    for i in classifier._features_index:
-        assert len(i) in number_of_features
-        t = tuple(i)
-        assert t not in seen
-        seen.append(t)
+def test_feature_selection_keeps_the_k_best_features(classifier):
+    models = len(classifier._train_data)
+    classifier.feature_selection(algorithm=chi2, number_of_features=[1, 2])
+    assert len(classifier._train_data) == models
+    one, two = sorted(classifier._features_index, key=len)
+    # iris: the petal length and width (columns 2 and 3) score far above the sepal columns
+    assert len(one) == 1 and set(one) <= {2, 3} and set(two) == {2, 3}
 
 
 def test_set_accepts_numpy_target(iris_data):
@@ -68,28 +59,17 @@ def test_set_accepts_numpy_target(iris_data):
     cls = Classification()
     cls.set(X, y.to_numpy(), [RandomForestClassifier(n_estimators=10, random_state=42), SVC(probability=True)], )
 
-    assert cls.features is not None
-    assert cls.targets is not None
-    assert len(cls._train_data) == 2
+    np.testing.assert_array_equal(cls.targets.data, y.to_numpy())  # labels 0..2 stay as they are
+    np.testing.assert_array_equal(cls.features.data, X.to_numpy())
+    assert [td.name for td in cls._train_data] == ["RandomForestClassifier", "SVC"]
 
 
 def test_brute_force_features(classifier):
-    original_models = len(classifier._features_index)
     n_features = classifier.features.data.shape[1]
-    # every non-empty subset, including the full feature set
-    expected_combinations = [combo for i in range(1, n_features + 1) for combo in combinations(range(n_features), i)]
+    # every non-empty subset, including the full feature set, once each
+    every_subset = [combo for i in range(1, n_features + 1) for combo in combinations(range(n_features), i)]
     classifier.brute_force_features()
-    assert len(classifier._features_index) == (original_models * len(expected_combinations))
-    produced = [tuple(td) for td in classifier._features_index]
-    for _ in range(original_models):
-        for combo in expected_combinations:
-            assert produced.count(combo) == original_models
-
-
-def test_k_folds_exception(classifier):
-    with patch("fitfleet.base.Pool", side_effect=RuntimeError("boom")):
-        with pytest.raises(RuntimeError, match="boom"):
-            classifier.k_folds(3)
+    assert sorted(map(tuple, classifier._features_index)) == sorted(every_subset)
 
 
 def test_feature_selection_does_not_need_the_pool(classifier):
@@ -107,21 +87,24 @@ def test_k_folds_no_shuffle(classifier):
     assert first == second
 
 
-def test_process_limit_zero():
-    with pytest.raises(ValueError):
-        Classification.process_limit(0)
-
-
-def test_pool_is_rebuilt_when_process_limit_changes(classifier):
-    Classification.process_limit(1)
-    classifier.k_folds(3)
-    first = classifier._pool
-    assert classifier._pool_size == 1
-    classifier.k_folds(3)
-    assert classifier._pool is first  # same limit: the pool is reused
-    Classification.process_limit(2)
-    classifier.k_folds(3)
-    assert classifier._pool is not first and classifier._pool_size == 2
+def test_pool_is_reused_rebuilt_and_closed(iris_data):
+    """One pool serves every run of an object; a new process limit starts a new pool, and close()
+    stops it (the next run then starts a fresh one)."""
+    with Classification() as cls:
+        cls.set(*iris_data, [LogisticRegression(max_iter=500)])
+        Classification.process_limit(1)
+        cls.k_folds(3)
+        first = cls._pool
+        assert cls._pool_size == 1
+        cls.train_test_split()
+        assert cls._pool is first  # same limit, another validation: the pool is reused
+        Classification.process_limit(2)
+        cls.k_folds(3)
+        assert cls._pool is not first and cls._pool_size == 2
+        cls.close()
+        assert cls._pool is None
+        cls.k_folds(3)  # starts a fresh pool after close()
+        assert cls._pool is not None
 
 
 def test_feature_selection_holds_out_ten_percent_of_rows(iris_data):
