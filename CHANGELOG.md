@@ -7,7 +7,7 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## Unreleased
 
 ### Changed
-- Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/runs.py` and its row-splitting
+- Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/utils/runs.py` and its row-splitting
   helpers to `fitfleet/splitting.py` (`BaseML` still has every method); duplicated helpers merged (the proba
   classes of a result, the rows of each fold, atomic file writes, duration formatting).
 - The execution log tree shows durations of 2 minutes or more in minutes, as the console already did.

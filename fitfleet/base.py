@@ -20,7 +20,7 @@ from tqdm import tqdm
 from fitfleet.encoding import ENCODING_PARAM, ENCODINGS, MAX_ONEHOT
 from fitfleet.features import Features
 from fitfleet.metrics import Metric, resolve as resolve_metric
-from fitfleet.runs import RunsMixin
+from fitfleet.utils.runs import RunsMixin
 from fitfleet.schema import ColumnSchema, id_like_columns, to_pandas
 from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features, rank,
                             successive_halving)
