@@ -639,8 +639,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
                    configurations=n_configurations, tasks=len(tasks), processes=self._process_limit):
             results = self._run(func, tasks, desc)
         # arrival order varies; keep runs reproducible (the parts of a configuration in fold order)
-        results.sort(key=lambda r: (r.candidate_id, getattr(r, "repeat_index", 0) or 0,
-                                    getattr(r, "fold_start", 0) or 0))
+        results.sort(key=lambda r: (r.candidate_id, getattr(r, "fold_start", 0) or 0))
         return results
 
     def score_holdout(self, results=None, criteria=None) -> list:

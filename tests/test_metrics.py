@@ -304,3 +304,21 @@ def test_evaluate_matches_every_metric_definition(weighted):
     empty = RegressionResults(None)
     empty.evaluate(yr[:0], pr[:0])
     assert math.isnan(empty.rmse) and math.isnan(empty.mse)
+
+
+def _my_score(y_true, y_pred, proba=None):
+    return float(np.mean(y_true == y_pred))
+
+
+def test_metric_pickles_compares_and_hashes():
+    """A metric goes to the worker processes pickled: a built-in one as its member, your own as is."""
+    import pickle
+    built_in = Metric(C.mcc)
+    mine = Metric("my_score", _my_score, maximize=True)
+    assert pickle.loads(pickle.dumps(built_in)) == built_in == C.mcc
+    copy = pickle.loads(pickle.dumps(mine))
+    assert copy == mine and copy.maximize and copy.function is _my_score
+    assert mine != C.accuracy and built_in != Metric(C.accuracy)
+    assert len({built_in, Metric(C.mcc), mine}) == 2
+    assert str(built_in) == "mcc" and repr(built_in) == f"Metric({C.mcc!r})"
+    assert repr(mine).startswith("Metric('my_score', ") and str(mine) == "my_score"

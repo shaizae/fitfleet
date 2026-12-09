@@ -73,7 +73,7 @@ exact measurement added to the workers), and (c) it answers a question the leade
 | **Absolute error by actual-value range** | Errors in each decile of the target | same | Whether the model fails in the tails | Bins are quantiles of the evaluated rows | Yes, best model |
 | **Error distribution across models** (box plot of the absolute error) [15] | The spread of the errors, beyond their mean | per-model residuals | Two models with equal MAE can have very different tails | — | Yes |
 | **MAE / RMSE / R² comparison** | Headline metrics side by side. **Separate panels** because the scales differ (no dual axis). | metrics | Ranking under each metric | MSE is RMSE², so it appears only in the tables | Yes |
-| Residuals vs features | Residual structure by input | **feature values of the test rows** | Missing interactions | Not available: `evaluate()` drops `features_test`, and the pooled k-fold order does not map back to rows | **No.** Would need a result-structure change. Documented instead. |
+| Residuals vs features | Residual structure by input | **feature values of the test rows** | Missing interactions | Not available: a result keeps no feature values of its test rows, and the pooled k-fold order does not map back to rows | **No.** Would need a result-structure change. Documented instead. |
 | Learning curve / feature importance | as in 2.1 | | | | as in 2.1 |
 
 ### 2.3 Model comparison and optimization (every task)

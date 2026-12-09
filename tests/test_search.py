@@ -300,15 +300,14 @@ def test_fold_splits_with_precomputed_order_match_sorting_in_the_task(iris_data_
     folds = create_shared_memory(ids, "order_test_folds")
     order = create_shared_memory(np.argsort(ids, axis=-1, kind="stable"), "order_test_order")
     try:
-        for repeat_index in ([None] if time_series else [None, 0, 1]):
-            common = dict(model=None, results_type=ClassificationResults, features=X, target=y,
-                          number_of_folds=3, folds=folds, repeat_index=repeat_index, **extra)
-            sorted_here = list(_fold_splits(KFoldsTrainData(**common)))
-            precomputed = list(_fold_splits(KFoldsTrainData(**common, fold_order=order)))
-            assert len(sorted_here) == len(precomputed) > 0
-            for (train_a, test_a), (train_b, test_b) in zip(sorted_here, precomputed):
-                np.testing.assert_array_equal(train_a, train_b)
-                np.testing.assert_array_equal(test_a, test_b)
+        common = dict(model=None, results_type=ClassificationResults, features=X, target=y,
+                      number_of_folds=3, folds=folds, **extra)
+        sorted_here = list(_fold_splits(KFoldsTrainData(**common)))
+        precomputed = list(_fold_splits(KFoldsTrainData(**common, fold_order=order)))
+        assert len(sorted_here) == len(precomputed) > 0
+        for (train_a, test_a), (train_b, test_b) in zip(sorted_here, precomputed):
+            np.testing.assert_array_equal(train_a, train_b)
+            np.testing.assert_array_equal(test_a, test_b)
     finally:
         folds.unlink()
         order.unlink()

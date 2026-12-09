@@ -110,7 +110,7 @@ def test_parallel_repeats_match_one_task_per_configuration(repeated, data, tmp_p
         if whole._predict_score is not None:
             np.testing.assert_allclose(split._predict_score, whole._predict_score)
         assert split.metrics == pytest.approx(whole.metrics, nan_ok=True)
-        assert split.fit_time > 0 and not hasattr(split, "repeat_index")
+        assert split.fit_time > 0
 
 
 def test_repeats_run_as_separate_tasks(data, monkeypatch):

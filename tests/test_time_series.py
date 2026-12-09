@@ -350,3 +350,22 @@ def test_feature_selection_oldest_groups():
         run.set(pd.DataFrame(X), y, [LinearRegression()], groups=days)
         run.feature_selection(f_regression, [2], oldest=True)
         assert set(run.groups) == set(range(2, 20))  # days 0 and 1 held out, whole
+
+
+@pytest.mark.filterwarnings("ignore:Only one class is present in y_true")  # the hold-out is all class 2
+def test_score_holdout_classification_scores_probabilities():
+    """A classifier scored on the hold-out gets probabilities, one column per class, aligned even when
+    the rows before the hold-out lack a class."""
+    data = load_iris()
+    rng = np.random.default_rng(0)
+    early = rng.permutation(np.flatnonzero(data.target < 2))  # classes 0 and 1, mixed
+    order = np.concatenate([early, np.flatnonzero(data.target == 2)[:20]])  # the hold-out: class 2 only
+    X, y = pd.DataFrame(data.data[order]), data.target[order]
+    with Classification() as run:
+        run.set(X, y, [LogisticRegression(max_iter=500)])
+        run.time_series_split(3, holdout=20)
+        scored, = run.score_holdout()
+    assert scored.validation == ValidationType.holdout
+    assert scored._predict_score.shape == (20, 3)
+    np.testing.assert_allclose(scored._predict_score[:, 2], 0)  # class 2: never seen before the hold-out
+    np.testing.assert_allclose(scored._predict_score.sum(axis=1), 1)

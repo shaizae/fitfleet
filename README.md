@@ -481,7 +481,8 @@ Renamed in 0.2: `fetchers` -> `features`, `fetcher_selection()` -> `feature_sele
 pytest                              # unit tests (load tests are skipped)
 pytest --cov --cov-report=term      # + coverage; fails below the minimum in pyproject.toml (as CI does)
 pytest --run-load -m load -s        # CPU load tests, a few minutes, prints a CPU timeline
-python -m benchmarks.bench          # timing / memory benchmark
+python -m benchmarks.overhead       # what fitfleet costs on top of the fits (HIGGS data, pip install pyarrow)
+python -m benchmarks.big_data higgs # RAM and time as the data grows to millions of rows
 ```
 
 The live PostgreSQL test runs only when `FITFLEET_TEST_POSTGRES_URL` is set. `docker-compose.yml` starts a

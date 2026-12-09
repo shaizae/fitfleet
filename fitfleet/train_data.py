@@ -200,11 +200,8 @@ class KFoldsTrainData(TrainData):
     time_splits: np.ndarray = None
     # k_folds(repeats=): `folds` then holds one row of fold ids per repeat, shape (repeats, n_rows)
     repeats: int = 1
-    # run only this repeat's folds (0-based); the parent joins the repeats of a configuration.
-    # None: every repeat in this one task
-    repeat_index: int = None
     # run only folds start..stop-1, counting every repeat's folds in turn (repeat 1's first); the parent
-    # joins the parts of a configuration in order. None: every fold (of repeat_index, when set)
+    # joins the parts of a configuration in order. None: every fold
     fold_range: tuple[int, int] = None
     # np.argsort(folds, axis=-1, kind="stable"), computed once in the parent so no task has to sort
     # every row again. None: the worker sorts `folds` itself
@@ -223,5 +220,4 @@ class KFoldsTrainData(TrainData):
     def cost(self) -> float:
         if self.fold_range is not None:
             return TrainData.cost(self) * max(1, self.fold_range[1] - self.fold_range[0])
-        repeats = 1 if self.repeat_index is not None else max(1, self.repeats)
-        return TrainData.cost(self) * max(1, self.number_of_folds) * repeats
+        return TrainData.cost(self) * max(1, self.number_of_folds) * max(1, self.repeats)

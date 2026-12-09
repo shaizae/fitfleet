@@ -57,3 +57,17 @@ class TestStr:
         text = str(r)
 
         assert "Metric" in text  # the report_matrix table; the report lines are covered by TestReportLines
+
+
+class TestAdditionalMetrics:
+
+    def test_report_lists_the_metrics_not_used_for_ranking(self):
+        """After evaluate(), the text report adds every other regression metric and the mean residual."""
+        r = RegressionResults(DummyModel())
+        r.evaluate(np.array([1.0, 2.0, 3.0, 4.0]), np.array([2.0, 2.0, 2.0, 6.0]))
+        r.validation = ValidationType.k_folds
+        lines = list(r.report_lines())
+        start = lines.index("Additional metrics (not used for ranking)")
+        extra = dict(line.split(":") for line in lines[start + 1:])
+        assert {name.strip() for name in extra} >= {"median_ae", "max_error", "mean_residual"}
+        assert float(extra["  mean_residual     "]) == pytest.approx(-0.5)  # (-1 + 0 + 1 - 2) / 4
