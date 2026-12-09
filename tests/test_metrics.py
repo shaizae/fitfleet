@@ -131,6 +131,24 @@ def test_filter_by_any_metric(run):
     assert run.filter_by(C.accuracy, at_least=2.0, refit=False) == []
 
 
+@pytest.mark.parametrize("task, criteria, values, best", [
+    ("classification", C.accuracy, (0.7, 0.9), 1),
+    ("regression", R.r2, (0.5, 0.8), 1),
+    ("regression", R.mae, (0.5, 0.2), 1),  # lower is better
+    ("regression", R.mae, (0.1, 0.2), 0),
+])
+def test_filter_by_follows_the_metric_direction(classifier, regression_class, task, criteria, values, best):
+    from fitfleet.results.classification import ClassificationResults
+    from fitfleet.results.regression import RegressionResults
+    run, results_type = ((classifier, ClassificationResults) if task == "classification"
+                         else (regression_class, RegressionResults))
+    results = [results_type(LinearRegression()) for _ in values]
+    for result, value in zip(results, values):
+        setattr(result, f"_{criteria.value}", value)
+    run._results = results
+    assert run.filter_by(criteria) == [results[best]]
+
+
 def test_filter_by_default_is_the_best_and_refits(run):
     best = run.filter_by()
     assert best and all(hasattr(r.model, "predict") and r.accuracy == best[0].accuracy for r in best)

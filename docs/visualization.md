@@ -182,7 +182,6 @@ Any future PCA view must be labeled as a projection, not the original feature sp
 | `visualization/plots/*.py` | The plot specs, grouped by section: `classification`, `regression`, `comparison`, `features` |
 | `visualization/pdf.py` | `PdfReport`: sections, figure blocks, tables, appendix, fallback, atomic write; `write()` builds the report in each requested format |
 | `visualization/html.py` | The HTML renderer: the same `PdfReport` content as one self-contained HTML file (plots embedded as base64 PNG) |
-| `visualization/background.py` | `ReportWorker`: a single daemon thread that renders reports off the main thread |
 
 ### Error isolation, layer by layer
 
@@ -200,17 +199,15 @@ Any future PCA view must be labeled as a projection, not the original feature sp
    appendix. The file is written to a temporary name and then `os.replace`d, so a half-written PDF never
    appears.
 5. **Saving.** `BaseResults.save_results` saves the model before the PDF and only logs a PDF failure.
-   (The config pipeline that rendered reports on the `ReportWorker` thread was removed in 0.3.)
 6. **Workers.** Nothing in the visualization package is imported or run in the pool workers. The only
    worker changes record two measurements: `fit_time` from `time.perf_counter`, and `fold_sizes` (an int
    array). Neither can raise.
 
 ### Threading
 
-matplotlib is not thread-safe across *shared* figures. Each report job runs on **one** background thread,
-jobs run one after another, and each figure is a private `Figure` with no `pyplot`. The context is built on
-the main thread *before* the job is submitted, so the report does not depend on timing. `ReportWorker.wait(timeout)`
-waits for the queued reports, so a process exit cannot cut a PDF short.
+matplotlib is not thread-safe across *shared* figures. Reports render on the thread that asks for them, and
+each figure is a private `Figure` with no `pyplot`. The context is a snapshot built before any plot is drawn,
+so a report does not depend on what the calling thread does afterwards.
 
 ### Data handling
 

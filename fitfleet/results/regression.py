@@ -5,7 +5,6 @@ from collections.abc import Iterator
 from functools import partial
 from typing import TYPE_CHECKING
 
-import matplotlib.pyplot as plt
 import numpy as np
 
 from fitfleet.metrics import Metric
@@ -24,7 +23,7 @@ class RegressionResults(BaseResults):
     """Results of a regressor: R², MAE, MSE, RMSE and MAPE."""
 
     def __init__(self, model: BaseEstimator) -> None:
-        """Wrap the regressor `model`; all metrics start at 0."""
+        """Wrap the regressor `model`; the metrics start at 0 (MAPE at NaN) until evaluate()."""
         super().__init__(model)
         self._r2 = 0.0
         self._mae = 0.0
@@ -72,14 +71,9 @@ class RegressionResults(BaseResults):
                                                              weights=self._sample_weight))))
         return out
 
-    def predict(self) -> None:
-        """Predict features_test with self.model, then evaluate()."""
-        self.evaluate(self.target_test, self.model.predict(self.features_test))
-
     def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
                  sample_weight: np.ndarray | None = None) -> None:
-        """Store the predictions and row weights, compute the (weighted) metrics and drop
-        features_test; `proba` is ignored."""
+        """Store the predictions and row weights and compute the (weighted) metrics; `proba` is ignored."""
         self._target_test = y_true
         self._pred_test = y_pred
         self._sample_weight = sample_weight
@@ -88,41 +82,6 @@ class RegressionResults(BaseResults):
         self._mse = _MSE.compute(y_true, y_pred, sample_weight=sample_weight)
         self._rmse = math.sqrt(self._mse) if math.isfinite(self._mse) else math.nan  # the rmse Metric's value
         self._mape = _MAPE.compute(y_true, y_pred, sample_weight=sample_weight)
-
-        self._features_test = None
-
-    def plot_prediction(self, show: bool = True) -> None:
-        """Scatter predicted against actual values, with the identity line for reference."""
-        plt.figure(figsize=(6, 6))
-
-        plt.scatter(self.target_test, self._pred_test, alpha=0.7)
-
-        minimum = min(self.target_test.min(), self._pred_test.min())
-        maximum = max(self.target_test.max(), self._pred_test.max())
-
-        plt.plot([minimum, maximum], [minimum, maximum], "r--")
-
-        plt.xlabel("Actual")
-        plt.ylabel("Predicted")
-        plt.title(f"Predicted vs Actual - {self.name}")
-
-        if show:
-            plt.show()
-
-    def plot_residuals(self, show: bool = True) -> None:
-        """Scatter the residuals (actual - predicted) against the predictions."""
-        residuals = self.target_test - self._pred_test
-
-        plt.figure(figsize=(6, 4))
-        plt.scatter(self._pred_test, residuals, alpha=0.7)
-        plt.axhline(0, linestyle="--")
-
-        plt.xlabel("Predicted")
-        plt.ylabel("Residual")
-        plt.title(f"Residual Plot - {self.name}")
-
-        if show:
-            plt.show()
 
     def report_lines(self) -> Iterator[str]:
         """Yield all report lines."""

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 import numpy as np
 
-from fitfleet.metrics import Metric
+from fitfleet.metrics import Metric, proba_classes
 from fitfleet.utils import FilteringCriteriaClassification, FilteringCriteriaRegression, is_fitted
 
 if TYPE_CHECKING:
@@ -87,18 +87,7 @@ class ResultView:
 
     def proba_classes(self) -> np.ndarray | None:
         """The class each predict_proba column belongs to, or None if that can't be told."""
-        if self.proba is None or self.proba.ndim != 2 or self.y_true is None:
-            return None
-        k = self.proba.shape[1]
-        classes = getattr(self.model, "classes_", None)
-        if classes is not None and len(classes) == k:
-            return np.asarray(classes)
-        seen = np.unique(self.y_true)
-        if len(seen) == k:
-            return seen
-        if np.issubdtype(seen.dtype, np.integer) and seen.min() >= 0 and seen.max() < k:
-            return np.arange(k)  # label-encoded targets: column i = class i
-        return None
+        return proba_classes(self.proba, self.y_true, self.model)
 
     def class_name(self, code) -> str:
         """Original label of an encoded class when known, else the value itself."""

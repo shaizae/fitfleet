@@ -1,8 +1,7 @@
-from typing import Any, Optional
+from typing import Optional
 
 import numpy as np
 from sklearn.preprocessing import LabelEncoder
-from tqdm import trange
 
 
 class Target:
@@ -11,7 +10,6 @@ class Target:
         encode=False keeps numeric values as they are (regression)."""
         self._encode = encode
         self._data: Optional[np.ndarray] = None
-        self.decrypt_map: Optional[dict[Any, int]] = None
         self._encoder: Optional[LabelEncoder] = None
 
     def load_new_data(self, target: np.ndarray):
@@ -19,13 +17,7 @@ class Target:
             self._data = np.asarray(target, dtype=float)
             return
         self._encoder = LabelEncoder()
-        encoded = self._encoder.fit_transform(target)
-        mapping = {
-            label: int(index)
-            for index, label in enumerate(self._encoder.classes_)
-        }
-        self._data = encoded
-        self.decrypt_map = mapping
+        self._data = self._encoder.fit_transform(target)
 
     def pop_index(self, index: list[int]):
         val = self._data[index]
@@ -42,14 +34,10 @@ class Target:
         return self._data
 
     @property
-    def show_original_data(self):
+    def show_original_data(self) -> Optional[np.ndarray]:
+        """The target with its original labels (the encoding undone); None before any data is loaded."""
         if self._data is None:
             return None
-
         if self._encoder is None:
             return self._data
         return self._encoder.inverse_transform(self._data)
-
-    def __iter__(self):
-        for row in trange(self._data.shape[0], desc="target rows"):
-            yield self._data[row]

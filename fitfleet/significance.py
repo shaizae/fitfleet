@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy import stats
 
+from fitfleet.metrics import fold_slices, stored_proba
+
 if TYPE_CHECKING:
     from fitfleet.metrics import Metric
     from fitfleet.results.base import BaseResults
@@ -37,23 +39,16 @@ def fold_scores(result: BaseResults, metric: Metric) -> np.ndarray | None:
     """The metric on each validation fold of a k-fold result (every repeat's folds, in order), or
     None when the result has no comparable folds (see the module docstring). A fold the metric can't
     be computed on (e.g. ROC AUC on a fold with one class) is NaN."""
-    sizes, y = result.fold_sizes, result.target_test
-    pred = getattr(result, "_pred_test", None)
-    if sizes is None or y is None or pred is None or getattr(result, "train_sizes", None) is not None:
+    y, pred = result.target_test, getattr(result, "_pred_test", None)
+    if y is None or pred is None or getattr(result, "train_sizes", None) is not None:
         return None
-    sizes = np.asarray(sizes, dtype=int)
-    if len(sizes) < 2 or sizes.sum() != len(y) or sizes.min() < 2:
+    folds = fold_slices(result.fold_sizes, len(y))
+    if folds is None:
         return None
-    proba, classes = getattr(result, "_predict_score", None), None
-    if proba is not None and hasattr(result, "_proba_classes"):
-        classes = result._proba_classes()
-        if classes is None:  # the columns can't be matched to classes
-            proba = None
+    proba, classes = stored_proba(result)
     weights = getattr(result, "_sample_weight", None)
-    bounds = np.concatenate([[0], np.cumsum(sizes)])
-    return np.array([metric.compute(y[a:b], pred[a:b], None if proba is None else proba[a:b], classes,
-                                    None if weights is None else weights[a:b])
-                     for a, b in zip(bounds[:-1], bounds[1:])], dtype=float)
+    return np.array([metric.compute(y[f], pred[f], None if proba is None else proba[f], classes,
+                                    None if weights is None else weights[f]) for f in folds], dtype=float)
 
 
 def corrected_ttest(differences: np.ndarray, test_train_ratio: float) -> float:

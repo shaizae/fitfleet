@@ -5,11 +5,11 @@ import datetime
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from fitfleet.metrics import format_value
+from fitfleet.metrics import fold_slices, format_value
 from fitfleet.model import SavedModel
 from fitfleet.utils import ReportFormat, ValidationType, create_path, in_enum, is_fitted
 
@@ -56,7 +56,6 @@ class BaseResults(ABC):
     def __init__(self, model: BaseEstimator) -> None:
         """Wrap `model` (an estimator or Pipeline) with no test data or predictions yet."""
         self.model = model
-        self._features_test = None
         self._target_test = None
         self._pred_test = None
         self._sample_weight = None  # weight of each test row (set(sample_weight=)), or None
@@ -96,60 +95,9 @@ class BaseResults(ABC):
         self._validation = validation
 
     @property
-    def features_test(self) -> np.ndarray | None:
-        """The test feature rows, or None when not set (evaluate() clears them)."""
-        if self._features_test is None:
-            return None
-        return self._features_test
-
-
-    @property
     def target_test(self) -> np.ndarray | None:
         """The true targets of the test rows, or None when not set."""
-        if self._target_test is None:
-            return None
         return self._target_test
-
-    def set_test(self, features_test: np.ndarray, target_test: np.ndarray) -> None:
-        """Store the test features and targets for predict()."""
-        self._features_test = features_test
-        self._target_test = target_test
-
-    def append_results(self, result: BaseResults) -> Self:
-        """Concatenate `result`'s test features, targets and predictions onto this one's.
-
-        Used to pool the folds of one configuration; the model is replaced by `result`'s.
-        Returns self.
-        """
-        if result.features_test is not None:
-            if self.features_test is None:
-                self._features_test = result.features_test.copy()
-            else:
-                self._features_test = np.concatenate(
-                    [self.features_test, result.features_test],
-                    axis=0,
-                )
-
-        if result.target_test is not None:
-            if self.target_test is None:
-                self._target_test = result.target_test.copy()
-            else:
-                self._target_test = np.concatenate(
-                    [self.target_test, result.target_test],
-                    axis=0,
-                )
-
-        if result._pred_test is not None:
-            if self._pred_test is None:
-                self._pred_test = result._pred_test.copy()
-            else:
-                self._pred_test = np.concatenate(
-                    [self._pred_test, result._pred_test],
-                    axis=0,
-                )
-
-        self.model = result.model
-        return self
 
     @property
     def params(self) -> dict:
@@ -198,21 +146,19 @@ class BaseResults(ABC):
         the folds are the splits, oldest first, with a `train_rows` column: a score that falls
         from split to split means the model does worse on newer data (drift)."""
         import pandas as pd
-        sizes, y, pred = self.fold_sizes, self._target_test, self._pred_test
-        if sizes is None or y is None or pred is None:
+        y, pred = self._target_test, self._pred_test
+        if y is None or pred is None:
             return None
-        sizes = np.asarray(sizes, dtype=int)
-        if len(sizes) < 2 or sizes.sum() != len(y) or sizes.min() < 2:
+        folds = fold_slices(self.fold_sizes, len(y))
+        if folds is None:
             return None
         proba = getattr(self, "_predict_score", None)
         weights = getattr(self, "_sample_weight", None)
-        bounds = np.concatenate([[0], np.cumsum(sizes)])
         rows = []
-        for a, b in zip(bounds[:-1], bounds[1:]):
+        for f in folds:
             part = type(self)(self.model)
-            part.evaluate(y[a:b], pred[a:b], None if proba is None else proba[a:b],
-                          None if weights is None else weights[a:b])
-            rows.append({"rows": int(b - a), **part.metrics})
+            part.evaluate(y[f], pred[f], None if proba is None else proba[f], None if weights is None else weights[f])
+            rows.append({"rows": f.stop - f.start, **part.metrics})
         table = pd.DataFrame(rows, index=pd.RangeIndex(1, len(rows) + 1, name="fold"))
         repeats = self.n_repeats
         if repeats > 1 and len(table) % repeats == 0:  # repeated k-fold: which repeat each fold belongs to
@@ -401,7 +347,7 @@ class BaseResults(ABC):
             pdf.heading("Executive Summary", "Additional metrics (reported only, not used for ranking)")
             pdf.key_values("Executive Summary", [(k, f"{v:.4f}  ({METRIC_INFO[k]})" if k in METRIC_INFO
                                                   else f"{v:.4f}") for k, v in extra.items()])
-        params = {k: v for k, v in self.params.items()}
+        params = self.params
         if params:
             pdf.key_values("Experiment Configuration", [(k, repr(v)) for k, v in sorted(params.items())])
         self._report_details(pdf)
@@ -435,11 +381,6 @@ class BaseResults(ABC):
 
     def _report_details(self, pdf) -> None:
         """Hook: add task-specific text to the per-model PDF."""
-
-    @abstractmethod
-    def predict(self) -> None:
-        """Predict features_test with self.model, then evaluate()."""
-        ...
 
     @abstractmethod
     def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,

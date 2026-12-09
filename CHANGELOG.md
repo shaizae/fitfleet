@@ -4,6 +4,30 @@ All notable changes to fitfleet. Versions follow [semantic versioning](https://s
 version is 0.x, a minor release may contain breaking changes, and they are listed under **Removed** or
 **Changed**.
 
+## Unreleased
+
+### Changed
+- Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/runs.py` and its row-splitting
+  helpers to `fitfleet/splitting.py` (`BaseML` still has every method); duplicated helpers merged (the proba
+  classes of a result, the rows of each fold, atomic file writes, duration formatting).
+- The execution log tree shows durations of 2 minutes or more in minutes, as the console already did.
+- The classification text report says "Validation type:" like the regression one (it said " validation type:").
+- The shared memory error reads "<name> already exists".
+
+### Removed
+- Legacy methods on the results that nothing in fitfleet called: `BaseResults.set_test()`, `predict()`,
+  `append_results()` and `features_test`. A result gets its predictions from `evaluate(y_true, y_pred, proba)`.
+- The old matplotlib plots `ClassificationResults.plot_confusion_matrix()` / `plot_roc_curve()` and
+  `RegressionResults.plot_prediction()` / `plot_residuals()`. The same plots are in the reports
+  (`result.save_report(folder)`, `result.visualize()`). `ExperimentReport.roc_curves()` / `plot_roc_curves()` stay.
+- `Target.decrypt_map`: use `target.classes` (class `i` is `classes[i]`). `target.show_original_data` still
+  gives the target with its original labels.
+- Iterating over `Features` / `Target` row by row (it showed a progress bar), and `Features.min()`, `max()`,
+  `mean()`, `std()`, `median()`: use `features.data` / `target.data`, which are numpy arrays.
+- `fitfleet.visualization.background.ReportWorker` and `TrainData.fit()`, which nothing used.
+- Workers no longer build their own `KFold` when a k-fold task comes without precomputed folds; the run always
+  computes the folds once and passes them, with the validation type.
+
 ## 0.4.0 - unreleased
 
 ### Added

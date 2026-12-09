@@ -8,7 +8,6 @@ import pandas as pd
 from pandas import Index
 from sklearn.base import clone
 from sklearn.preprocessing import StandardScaler, MinMaxScaler, PolynomialFeatures
-from tqdm import trange
 
 from fitfleet.encoding import allows_nan
 from fitfleet.schema import ColumnSchema
@@ -136,25 +135,6 @@ class Features:
         if min_val >= max_val:
             raise ValueError("min_val must be less than max_val")
         return self._apply(MinMaxScaler(feature_range=(min_val, max_val)))
-
-    def __iter__(self):
-        for row in trange(self._data.shape[0], desc="feature rows"):
-            yield self._data[row, ...]
-
-    def min(self):
-        return np.min(self._data)
-
-    def max(self):
-        return np.max(self._data)
-
-    def mean(self):
-        return np.mean(self._data)
-
-    def std(self):
-        return np.std(self._data)
-
-    def median(self):
-        return np.median(self._data)
 
     def polynomial_features(self, degree: int = 2, include_bias: bool = False):
         return self._apply(PolynomialFeatures(degree=degree, include_bias=include_bias))

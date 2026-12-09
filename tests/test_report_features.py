@@ -1,5 +1,4 @@
 """Reports and results name the features each configuration used (feature selection's choice)."""
-import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import load_iris

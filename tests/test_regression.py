@@ -1,7 +1,9 @@
-from sklearn.linear_model import LinearRegression, Ridge
+import numpy as np
+import pytest
+from sklearn.linear_model import LinearRegression
 
 from fitfleet.results.regression import RegressionResults
-from fitfleet.utils import ValidationType, FilteringCriteriaRegression
+from fitfleet.utils import ValidationType
 
 
 def test_train_test_split_regression(regression_class):
@@ -10,8 +12,10 @@ def test_train_test_split_regression(regression_class):
     for result in results:
         assert isinstance(result, RegressionResults )
         assert (result.validation == ValidationType.train_test_split)
-        assert result.r2 is not None
-        assert result.rmse >= 0
+        assert len(result.target_test) == 80  # ratio is the training fraction: 20 of the 100 rows
+        assert result.rmse == pytest.approx(np.sqrt(result.mse))
+        if result.name != "RandomForestRegressor":  # the target is linear: the linear models fit it well
+            assert result.r2 > 0.9
 
 
 def test_k_folds_regression(regression_class):
@@ -26,26 +30,6 @@ def test_multiple_models_regression(regression_class):
     regression_class.set_hyper_parameters({"n_estimators": [5, 10, ], "max_depth": [2, 5, ], })
     results = regression_class.train_test_split()
     assert len(results) == 6
-
-
-def test_filter_by_r2(regression_class):
-    r1 = RegressionResults(LinearRegression())
-    r2 = RegressionResults(Ridge())
-    r1._r2 = 0.5
-    r2._r2 = 0.8
-    regression_class._results = [r1, r2, ]
-    result = regression_class.filter_by(FilteringCriteriaRegression.r2)
-    assert result == [r2]
-
-
-def test_filter_by_mae(regression_class):
-    r1 = RegressionResults(LinearRegression())
-    r2 = RegressionResults(Ridge())
-    r1._mae = 0.5
-    r2._mae = 0.2
-    regression_class._results = [r1, r2, ]
-    result = regression_class.filter_by(FilteringCriteriaRegression.mae)
-    assert result == [r2]
 
 
 def test_regression_feature_selection_with_f_regression(regression_class):

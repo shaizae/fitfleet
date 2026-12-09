@@ -182,13 +182,52 @@ class Metric:
         """The metric for one result, from the predictions it stores (NaN when it can't be computed)."""
         if self.criteria is not None and self.name in result.metrics:  # computed by evaluate() already
             return float(result.metrics[self.name])
-        proba, classes = getattr(result, "_predict_score", None), None
-        if proba is not None and hasattr(result, "_proba_classes"):
-            classes = result._proba_classes()
-            if classes is None:  # the columns can't be matched to classes
-                proba = None
+        proba, classes = stored_proba(result)
         return self.compute(result.target_test, getattr(result, "_pred_test", None), proba, classes,
                             getattr(result, "_sample_weight", None))
+
+
+def proba_classes(proba, y_true, model) -> np.ndarray | None:
+    """The class each predict_proba column belongs to, or None if that can't be told: the model's
+    `classes_` when they match the columns, else the classes seen in `y_true`."""
+    if proba is None or y_true is None or np.ndim(proba) != 2:
+        return None
+    k = np.shape(proba)[1]
+    try:
+        classes = getattr(model, "classes_", None)  # a Pipeline delegates to its final step
+    except Exception:  # noqa: BLE001 - unfitted models may raise anything here
+        classes = None
+    if classes is not None and len(classes) == k:
+        return np.asarray(classes)
+    seen = np.unique(y_true)
+    if len(seen) == k:
+        return seen
+    if np.issubdtype(seen.dtype, np.integer) and seen.min() >= 0 and seen.max() < k:
+        return np.arange(k)  # label-encoded targets: column i = class i (aligned by the workers)
+    return None
+
+
+def stored_proba(result) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """(proba, classes) of a result's stored probabilities, ready for Metric.compute; (None, None) when
+    there are none or their columns can't be matched to classes (regression results have none)."""
+    proba = getattr(result, "_predict_score", None)
+    if proba is None:
+        return None, None
+    classes = proba_classes(proba, getattr(result, "_target_test", None), getattr(result, "model", None))
+    return (None, None) if classes is None else (proba, classes)
+
+
+def fold_slices(fold_sizes, n_rows: int) -> list[slice] | None:
+    """The rows of each validation fold in pooled predictions stored fold by fold, or None when there
+    are no comparable folds: no fold sizes, fewer than 2 folds, single-row folds (leave-one-out), or
+    sizes that don't add up to the `n_rows` stored."""
+    if fold_sizes is None:
+        return None
+    sizes = np.asarray(fold_sizes, dtype=int)
+    if len(sizes) < 2 or sizes.sum() != n_rows or sizes.min() < 2:
+        return None
+    bounds = np.concatenate([[0], np.cumsum(sizes)])
+    return [slice(a, b) for a, b in zip(bounds[:-1], bounds[1:])]
 
 
 def resolve(criteria, task: str, what: str = "criteria") -> Metric:

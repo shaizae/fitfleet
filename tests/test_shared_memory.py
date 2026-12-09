@@ -95,12 +95,24 @@ def test_cleanup_decorator_after_exception():
     assert SharedMemory._shms == {}
 
 
+def test_shared_memory_pickles_without_data():
+    import pickle
+    shm = create_shared_memory(np.zeros((10_000, 50)), "pickle_test")
+    assert len(pickle.dumps(shm)) < 1_000  # name/shape/dtype only, not 4 MB of data
+
+
+def test_shared_memory_deepcopy_is_identity():
+    import copy
+    shm = create_shared_memory(np.arange(4), "deepcopy_test")
+    assert copy.deepcopy(shm) is shm
+
+
 def test_add_two_shared_memories_with_the_same_name():
     def create_memory():
         create_shared_memory(np.ones((2, 2)), "decorator_multi_1")
         create_shared_memory(np.zeros((3, 3)), "decorator_multi_1")
 
-    with pytest.raises(ValueError, match="decorator_multi_1 is already exists"):
+    with pytest.raises(ValueError, match="decorator_multi_1 already exists"):
         create_memory()
 
 

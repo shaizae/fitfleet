@@ -4,11 +4,10 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.preprocessing import OneHotEncoder, TargetEncoder
 
-from fitfleet.classification import Classification
 from fitfleet.encoding import DateParts, build_encoder
 from fitfleet.feature_research import FeatureResearch
 from fitfleet.model import load
