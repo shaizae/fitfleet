@@ -67,6 +67,29 @@ def _track_worker_pools():
 
 _POOL_OWNERS = _track_worker_pools()
 
+
+def _close_idle_pools_gracefully():
+    """Under the tests, BaseML.close() lets the workers of an idle pool exit normally before it
+    terminates the pool, so coverage saves what the workers ran (pyproject.toml,
+    [tool.coverage.run]). Coverage writes a process's data when the process exits; a terminated
+    worker never writes, and workers.py looked 70% covered when the tests run nearly all of it.
+    A pool with tasks still running (a test that failed mid-run) is terminated at once, as
+    before, so closing can't hang."""
+    from fitfleet.base import BaseML
+    close = BaseML.close
+
+    def close_gracefully(self):
+        pool = self._pool
+        if pool is not None and not pool._cache:  # _cache: the tasks not finished yet
+            pool.close()  # each worker exits after its current (here: no) task
+            pool.join()
+        close(self)
+
+    BaseML.close = close_gracefully
+
+
+_close_idle_pools_gracefully()
+
 # Tests train on tiny data sets: 2 workers exercise the multiprocessing path at a fraction of the
 # memory of the default (half the CPU cores). test_load.py picks its own worker count on purpose.
 TEST_PROCESS_LIMIT = 2
@@ -82,18 +105,9 @@ _cap_process_limit()
 
 @pytest.fixture(autouse=True)
 def close_worker_pools():
-    """Stop every worker pool a test started (a later use simply starts a new one).
-
-    An idle pool is shut down gracefully, so its workers exit normally and coverage saves what
-    they ran (pyproject.toml, concurrency = multiprocessing): BaseML.close() terminates them,
-    and a killed worker's coverage is lost. A pool with tasks still running (a test that
-    failed mid-run) is terminated, as before, so this can't hang."""
+    """Stop every worker pool a test started (a later use simply starts a new one)."""
     yield
     for owner in list(_POOL_OWNERS):
-        pool = owner._pool
-        if pool is not None and not pool._cache:  # _cache: the tasks not finished yet
-            pool.close()
-            pool.join()
         owner.close()
     _POOL_OWNERS.clear()
 

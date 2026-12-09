@@ -3,6 +3,7 @@ __pycache__/
 /reports/
 .pytest_cache/
 .coverage
+.coverage.*
 *.egg-info/
 build/
 dist/

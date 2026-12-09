@@ -55,12 +55,12 @@ testpaths = ["tests"]
 
 [tool.coverage.run]
 source = ["fitfleet"]
+# Measure the worker processes too: each writes its own data file, which pytest-cov combines. A worker saves
+# only when it exits normally, so the tests close idle pools gracefully (tests/conftest.py).
 concurrency = ["multiprocessing", "thread"]
 parallel = true
-patch = ["subprocess"]
 
 [tool.coverage.report]
-# The minimum CI enforces (`pytest --cov`), and anyone running it locally. Coverage was 95% when it was set;
-# the margin allows for code that runs only on some OSes and code that runs only inside the worker processes,
-# which coverage doesn't measure.
+# The minimum CI enforces (`pytest --cov`), and anyone running it locally. The margin allows for code that
+# runs only on some OSes.
 fail_under = 90
