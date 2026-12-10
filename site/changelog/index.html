@@ -1,0 +1,1855 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run many scikit-learn models x feature subsets x hyper-parameters in parallel, scored on the same folds.">
+      
+      
+      
+        <link rel="canonical" href="https://shaizae.github.io/fitfleet/changelog/">
+      
+      
+        <link rel="prev" href="../visualization/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Changelog - fitfleet</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#changelog" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="fitfleet" class="md-header__button md-logo" aria-label="fitfleet" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            fitfleet
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Changelog
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/shaizae/fitfleet" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    shaizae/fitfleet
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="fitfleet" class="md-nav__button md-logo" aria-label="fitfleet" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    fitfleet
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/shaizae/fitfleet" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    shaizae/fitfleet
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/mixed-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mixed data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/postgres/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data from PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/sample-weights/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample weights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/time-series/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Time series
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rank by any metric
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/tied-with-best/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Is #1 really better?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/experiment-report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experiment report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plots and reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/feature-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature research
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/saved-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use a trained model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/sound/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sound when done
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/usage-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usage notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../samples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../execution_tracking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution tracking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Classification and Regression
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metrics and settings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saved models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/feature-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature research
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/tracking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution tracking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tests and benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visualization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#unreleased" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unreleased
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Unreleased">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#removed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#040-unreleased" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.4.0 - unreleased
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0.4.0 - unreleased">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#removed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#030-2026-11-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.3.0 - 2026-11-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0.3.0 - 2026-11-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#removed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#020-2026-11-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.2.0 - 2026-11-18
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#unreleased" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unreleased
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Unreleased">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#removed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#040-unreleased" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.4.0 - unreleased
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0.4.0 - unreleased">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#removed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#030-2026-11-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.3.0 - 2026-11-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0.3.0 - 2026-11-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#removed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#020-2026-11-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.2.0 - 2026-11-18
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
+<p>All notable changes to fitfleet. Versions follow <a href="https://semver.org/">semantic versioning</a>; while the
+version is 0.x, a minor release may contain breaking changes, and they are listed under <strong>Removed</strong> or
+<strong>Changed</strong>.</p>
+<h2 id="unreleased">Unreleased<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A documentation site, https://shaizae.github.io/fitfleet/ (MkDocs + Material): a guide page per topic,
+  sample reports, execution tracking, and an API reference read from the docstrings. The guide pages include
+  their text from <code>README.md</code>, which stays complete. <code>pip install -e ".[docs]"</code>, then <code>mkdocs serve</code>; CI builds
+  it with <code>--strict</code> on every push and publishes it to GitHub Pages from master.</li>
+<li>README badges: tests, coverage and the PyPI version. CI updates the coverage badge on every push to master
+  (<code>scripts/coverage_badge.py</code> writes <code>coverage.json</code> to the <code>badges</code> branch, shown through shields.io).</li>
+<li>The minimum coverage (90%) moved from the CI command to <code>pyproject.toml</code> (<code>[tool.coverage.report] fail_under</code>),
+  so <code>pytest --cov</code> enforces it locally too.</li>
+<li>Coverage now measures the code the worker processes run (<code>concurrency = ["multiprocessing"]</code>; the tests let
+  idle workers exit normally so they save it). <code>workers.py</code> was reported at 70% while the tests ran nearly all
+  of it; it is at 100%, and the total at 96%. New tests for <code>_restore_n_jobs</code> and for a save folder that can't
+  be created.</li>
+<li>Tests for code that had none: the end-of-run sound (<code>Sound.wav_bytes()</code>, <code>play_sound</code>, playing once at exit),
+  <code>SavedModel</code> given numpy rows (also on a mixed table) and its <code>__str__</code>, pickling / comparing a <code>Metric</code>,
+  <code>score_holdout()</code> on a classifier (probabilities), the regression report's additional metrics,
+  <code>ColumnSchema.describe()</code> and <code>encode()</code> with a missing column.</li>
+</ul>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Internal clean-up, no change to results: BaseML's run methods moved to <code>fitfleet/utils/runs.py</code> and its row-splitting
+  helpers to <code>fitfleet/splitting.py</code> (<code>BaseML</code> still has every method); duplicated helpers merged (the proba
+  classes of a result, the rows of each fold, atomic file writes, duration formatting).</li>
+<li>The execution log tree shows durations of 2 minutes or more in minutes, as the console already did.</li>
+<li>The classification text report says "Validation type:" like the regression one (it said " validation type:").</li>
+<li>The shared memory error reads "<name> already exists".</li>
+</ul>
+<h3 id="removed">Removed<a class="headerlink" href="#removed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Legacy methods on the results that nothing in fitfleet called: <code>BaseResults.set_test()</code>, <code>predict()</code>,
+  <code>append_results()</code> and <code>features_test</code>. A result gets its predictions from <code>evaluate(y_true, y_pred, proba)</code>.</li>
+<li>The old matplotlib plots <code>ClassificationResults.plot_confusion_matrix()</code> / <code>plot_roc_curve()</code> and
+  <code>RegressionResults.plot_prediction()</code> / <code>plot_residuals()</code>. The same plots are in the reports
+  (<code>result.save_report(folder)</code>, <code>result.visualize()</code>). <code>ExperimentReport.roc_curves()</code> / <code>plot_roc_curves()</code> stay.</li>
+<li><code>Target.decrypt_map</code>: use <code>target.classes</code> (class <code>i</code> is <code>classes[i]</code>). <code>target.show_original_data</code> still
+  gives the target with its original labels.</li>
+<li>Iterating over <code>Features</code> / <code>Target</code> row by row (it showed a progress bar), and <code>Features.min()</code>, <code>max()</code>,
+  <code>mean()</code>, <code>std()</code>, <code>median()</code>: use <code>features.data</code> / <code>target.data</code>, which are numpy arrays.</li>
+<li><code>fitfleet.visualization.background.ReportWorker</code> and <code>TrainData.fit()</code>, which nothing used.</li>
+<li><code>KFoldsTrainData.repeat_index</code> (a k-fold task running one repeat only), the worker code for it and
+  <code>BaseResults.join_repeats()</code>: the run splits a configuration's folds with <code>fold_range</code>, which never set it.</li>
+<li>Workers no longer build their own <code>KFold</code> when a k-fold task comes without precomputed folds; the run always
+  computes the folds once and passes them, with the validation type.</li>
+</ul>
+<h2 id="040-unreleased">0.4.0 - unreleased<a class="headerlink" href="#040-unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Interactive HTML reports (still one self-contained file, nothing loaded from the network): hover over a
+  plot for the value of the bar, point or cell under the mouse (every plot registers its marks while drawing,
+  <code>fitfleet.visualization.hover</code>, and the same PNG as the PDF gets a hover layer); click a column header to
+  sort any table; the experiment leaderboard lists every configuration with a filter box, "Show all" and a
+  "tied with #1 only" switch (the PDF keeps its top <code>report.top</code>). <code>PdfReport.table(..., explorable=True)</code>;
+  <code>VisualizationResult.hover</code>. With <code>k_folds(repeats=)</code> the class distribution plot counts every row once,
+  and the confusion matrix says that it counts every row once per repeat.</li>
+<li>Repeated cross-validation: <code>k_folds(n_splits, repeats=r)</code> runs the k-fold <code>r</code> times, each repeat with the
+  rows shuffled into new folds (the same folds for every model; repeat 1 is the folds <code>repeats=1</code> makes). Each
+  result pools every repeat's predictions; <code>result.n_repeats</code>, a <code>repeat</code> column in <code>fold_metrics()</code>, and
+  "rows x repeats" in the reports. Works with groups and halving search; needs <code>shuffle=True</code>. The repeats
+  train in parallel (one pool task per configuration x repeat, joined in the parent), except with <code>save=</code>.</li>
+<li>"Tied with #1": after <code>k_folds()</code> the experiment leaderboard has <code>p_vs_best</code> (corrected resampled t-test of
+  Nadeau &amp; Bengio on the per-fold scores against #1) and <code>tied_with_best</code> (<code>p_vs_best &gt;= alpha</code>) columns, the
+  text and PDF / HTML reports say how many configurations are tied with #1, and <code>filter_by(tied=True)</code> returns
+  #1 with every configuration tied with it. <code>experiment_report(alpha=)</code> / <code>filter_by(alpha=)</code> set the level
+  (default 0.05). New module <code>fitfleet.significance</code>.</li>
+<li><code>set(..., sample_weight=w)</code>: one non-negative weight per row. Every fit gets its training rows' weights
+  (each fold, <code>refit()</code>, <code>score_holdout()</code>, models saved while training; through a Pipeline they go to the model),
+  and every metric is weighted (except <code>max_error</code>), per fold too. A model whose <code>fit()</code> takes no
+  <code>sample_weight</code> trains unweighted with a warning. The weights follow the rows through <code>time=</code> sorting,
+  <code>feature_selection</code> and halving; <code>run.sample_weight</code> returns them.</li>
+<li>Rank and filter by any metric: <code>FilteringCriteriaClassification</code> now lists all 15 classification metrics
+  fitfleet computes (adds <code>balanced_accuracy</code>, <code>macro_precision</code>, <code>macro_recall</code>, <code>macro_f1</code>, <code>mcc</code>,
+  <code>cohen_kappa</code>, <code>roc_auc</code>, <code>average_precision</code>, <code>brier</code>, <code>roc_auc_ovr</code>, <code>log_loss</code>) and
+  <code>FilteringCriteriaRegression</code> all 8 (adds <code>explained_variance</code>, <code>median_ae</code>, <code>max_error</code>, <code>mape</code>).
+  <code>filter_by()</code>, <code>experiment_report()</code>, <code>search(select_by=)</code> and <code>score_holdout(criteria=)</code> take any member, its
+  name, or a <code>fitfleet.Metric</code>. Computed from the stored out-of-sample predictions (no retraining); a result
+  the metric can't be computed for ranks last. The leaderboard gets a column for a ranking metric outside the
+  results' main metrics.</li>
+<li><code>roc_auc</code>, <code>roc_auc_ovr</code> and <code>log_loss</code> are now main classification metrics (<code>result.roc_auc</code>,
+  <code>result.roc_auc_ovr</code>, <code>result.log_loss</code>), and
+  <code>mape</code> a main regression metric (<code>result.mape</code>): they are in <code>result.metrics</code>, the leaderboard, <code>fold_metrics()</code>
+  and every model report's summary, instead of only in the additional metrics. Where one doesn't apply (a binary
+  target for <code>roc_auc_ovr</code>, a multiclass one for <code>roc_auc</code>, no <code>predict_proba</code>, a target of 0 for <code>mape</code>) it is NaN, and reports show
+  "n/a (reason)".</li>
+<li><code>fitfleet.Metric</code>: <code>Metric(member)</code> knows how to compute every built-in metric and its direction;
+  <code>Metric(name, function, maximize=True)</code> with <code>function(y_true, y_pred, proba, sample_weight)</code> is your own. The results'
+  metrics, extra metrics and plots are all computed through it (new module <code>fitfleet.metrics</code>).</li>
+<li><code>filter_by(criteria=None, top=, at_least=, at_most=, refit=True)</code>: the <code>top</code> best, results within bounds,
+  or (as before) the best result and its ties; <code>criteria</code> defaults to the search metric.</li>
+<li><code>time_series_split(n_splits, gap=, test_size=, max_train_size=)</code>: walk-forward validation with
+  scikit-learn's <code>TimeSeriesSplit</code> (rows in time order; a model never trains on later rows). With groups,
+  a group is one time step and is never split. Works with every search strategy; new
+  <code>ValidationType.time_series_split</code>.
+  Halving rounds always keep enough rows (groups) for the splits and the gap; a <code>min_rows</code> too small for
+  them is refused before training.</li>
+<li><code>set(..., time=)</code>: a column name or one value per row; rows (with target and groups) are sorted by it,
+  and <code>run.time</code> returns it. <code>time_series_split()</code> warns when a date column is out of order (without
+  <code>time=</code>) or when rows share a time without groups. The date-column warning of <code>set()</code> now points to
+  <code>time=</code> and <code>time_series_split()</code> instead of <code>k_folds(shuffle=False)</code>.</li>
+<li><code>time_series_split(..., holdout=)</code>: the newest rows (int) or share (float) are kept out of every split;
+  <code>score_holdout(results=None, criteria=None)</code> fits configurations on the rows before them and scores them
+  there, with the new <code>ValidationType.holdout</code>.</li>
+<li><code>time_series_split</code> for classification refuses a split that trains on a single class before training,
+  and warns when a split tests a class it never trained on.</li>
+<li>Time series results record <code>train_sizes</code>; <code>fold_metrics()</code> gets a <code>train_rows</code> column, and the new
+  <code>metric_trend()</code> gives each metric's slope from the oldest split to the newest (drift). Reports show both.</li>
+<li><code>feature_selection(..., oldest=)</code>: hold out the oldest 10% of rows (groups) instead of a random 10%;
+  the default with <code>set(time=)</code>.</li>
+<li>Save while training: <code>train_test_split</code>, <code>k_folds</code>, <code>leave_one_out</code>, <code>leave_one_group_out</code> and
+  <code>time_series_split</code> take
+  <code>save=SaveSettings(folder, report_format, model=True)</code>; each worker writes its configuration's fitted
+  model and report as soon as it is trained. <code>report_format</code> is required: a <code>ReportFormat</code> (or "pdf" /
+  "html" / "dual"), or <code>None</code> for no report. <code>run.save_folder</code> is the run's folder, and every result lists
+  <code>saved_files</code> / <code>save_errors</code>. With halving search only the last round is saved.</li>
+<li>Optional groups: <code>set(..., groups=...)</code> (a NumPy array or Series, one value per row) keeps every group on one
+  side of each split - <code>k_folds</code> uses <code>StratifiedGroupKFold</code> (classification, falling back to <code>GroupKFold</code>)
+  or <code>GroupKFold</code> (regression); <code>train_test_split</code>, halving rounds and <code>feature_selection</code> pick whole groups;
+  new <code>leave_one_group_out()</code>, and <code>run.groups</code> returns the group of every row. Without groups nothing changes.</li>
+<li>The features each configuration used are named in the reports: a <code>features</code> column in the experiment
+  report's top-configurations table (PDF / HTML and <code>leaderboard_table()</code>), and a <code>features</code> row in each
+  result's own report, including reports saved while training. In code: <code>result.feature_names()</code> (None = every
+  column) and <code>result.features_text()</code>. Columns are named while feature indexes are input columns; after
+  <code>polynomial_features</code> they are <code>x&lt;index&gt;</code>.</li>
+</ul>
+<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A hyper-parameter grid with numpy values (<code>np.logspace(...)</code>, <code>np.arange(...)</code>, <code>np.True_</code>): the
+  hyper-parameter sensitivity and two-parameter heatmap plots failed ("zero-size array to reduction
+  operation"), because the grid's <code>np.float64(0.001)</code> never matched the leaderboard's <code>0.001</code>. Values are now
+  compared by value, and the leaderboard's <code>params</code> stores numpy ints and bools as numbers (<code>5</code>), not text (<code>"5"</code>).</li>
+</ul>
+<h3 id="removed_1">Removed<a class="headerlink" href="#removed_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The <code>fitfleet</code> command line (<code>fitfleet init / run / predict / log</code>, <code>python -m fitfleet</code>): fitfleet is a
+  Python library. Use <code>Classification</code> / <code>Regression</code>, <code>fitfleet.load()</code> and <code>ExecutionLog.load()</code>.</li>
+<li>TOML / JSON experiment configs (<code>fitfleet.config</code>: <code>Experiment</code>, <code>EXAMPLE_CONFIG</code>, <code>ConfigError</code>): set up
+  runs in Python with <code>Classification</code> / <code>Regression</code> instead.</li>
+</ul>
+<h2 id="030-2026-11-26">0.3.0 - 2026-11-26<a class="headerlink" href="#030-2026-11-26" title="Permanent link">&para;</a></h2>
+<h3 id="added_2">Added<a class="headerlink" href="#added_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li>HTML reports with the same content as the PDFs, as one self-contained file (plots embedded):
+  <code>save_report(folder, report_format)</code> on the experiment report, on every result and on <code>FeatureResearch</code>,
+  with the new <code>ReportFormat</code> enum: <code>ReportFormat.pdf</code> (default), <code>.html</code> or <code>.dual</code> (both files, from one
+  rendering of the plots). <code>save_results(folder, report_format)</code> passes it on, and <code>run.save_html_log</code>
+  writes the execution log as HTML.</li>
+<li><code>postgres_set()</code>: read the features and the target with two SQL queries from PostgreSQL
+  (<code>pip install "fitfleet[postgres]"</code>). A <code>docker-compose.yml</code> starts a throwaway database for the live test.</li>
+<li>Additional metrics in every report and in <code>print(result)</code>, computed from the out-of-sample predictions
+  (reported only, not used for ranking):</li>
+<li>classification: balanced accuracy, macro precision / recall / F1, MCC, Cohen's kappa, and, with
+    <code>predict_proba</code>, ROC AUC, average precision, Brier score (binary), one-vs-rest ROC AUC (multiclass)
+    and log loss.</li>
+<li>regression: explained variance, median absolute error, max error, MAPE (when no target is 0) and
+    mean residual (bias).</li>
+<li><code>result.extra_metrics</code> and <code>report.extra_metrics_table()</code> return them.</li>
+<li><code>result.fold_metrics()</code>: the ranking metrics on each k-fold validation fold. The per-model PDF shows them
+  in a new "Cross-Validation Analysis" table with mean and standard deviation.</li>
+<li>The reports say how many rows and folds the metrics were computed on ("evaluated on"), and the
+  experiment PDF's leaderboard has a fit-time column.</li>
+</ul>
+<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The experiment and per-model reports no longer write a separate <code>execution-log_&lt;id&gt;_&lt;time&gt;.pdf</code>
+  next to the report. The execution log is still in the report as its "Execution Summary" section; use
+  <code>run.save_pdf_log</code> to write it as its own file.</li>
+<li><code>fitfleet.utils</code> is now a package split by topic. <code>from fitfleet.utils import ...</code> works as before.</li>
+</ul>
+<h3 id="removed_2">Removed<a class="headerlink" href="#removed_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>save_pdf_report()</code> on the experiment report, on every result and on <code>FeatureResearch</code>. Use
+  <code>save_report(folder)</code>: it writes the same PDF (<code>ReportFormat.pdf</code> is the default) and returns a list of
+  paths, so <code>x.save_pdf_report(folder)</code> becomes <code>x.save_report(folder)[0]</code>. The <code>FeatureResearch</code> stage is
+  now named "Feature research report".</li>
+<li>The report arguments. <code>save_report(folder, report_format)</code> takes nothing else and reads the rest from
+  the instance: <code>FeatureResearch(X, y, model=...)</code> (the model every importance method and the report
+  train when none is passed), <code>research.correlation_threshold</code> / <code>.missing_threshold</code> / <code>.leakage_threshold</code>
+  (0.9 / 0.5 / 0.98) and <code>report.top</code> (20 leaderboard rows). The feature research report always compares
+  with random noise columns (the old <code>probe=True</code> default).</li>
+<li>The deprecated aliases from before 0.2: <code>run.fetchers</code> (use <code>run.features</code>), <code>fetcher_selection()</code>
+  (use <code>feature_selection()</code>) and <code>brut_force_features()</code> (use <code>brute_force_features()</code>).</li>
+</ul>
+<h2 id="020-2026-11-18">0.2.0 - 2026-11-18<a class="headerlink" href="#020-2026-11-18" title="Permanent link">&para;</a></h2>
+<p>First release on PyPI: <code>Classification</code> / <code>Regression</code> runs in a shared-memory process pool, grid / random /
+halving search, forward / backward feature selection, mixed data types, <code>FeatureResearch</code>, experiment and
+per-model PDF reports, execution tracking, the <code>fitfleet</code> command line and <code>SavedModel</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../visualization/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Visualization design">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Visualization design
+              </div>
+            </div>
+          </a>
+        
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT License
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
