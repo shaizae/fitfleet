@@ -3,16 +3,23 @@
 [![tests](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml)
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/shaizae/fitfleet/badges/coverage.json)](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/fitfleet)](https://pypi.org/project/fitfleet/)
+[![docs](https://img.shields.io/badge/docs-site-blue)](https://shaizae.github.io/fitfleet/)
 
+<!-- --8<-- [start:intro] -->
 A scikit-learn package for running many tests in multiprocessing with minimal garbage creation:
 every model x feature subset x hyper-parameter combination, scored on the same splits, best ones refitted.
+<!-- --8<-- [end:intro] -->
+
+The same guide, with search and the API reference: **https://shaizae.github.io/fitfleet/**
 
 ## Install
+<!-- --8<-- [start:install] -->
 
 ```
 pip install fitfleet         # from PyPI
 pip install -e .            # the library, from a clone
 pip install -e ".[dev]"     # + test tools
+pip install -e ".[docs]"    # + the documentation site (mkdocs serve)
 pip install "fitfleet[postgres]"  # + postgres_set() (psycopg)
 ```
 
@@ -26,8 +33,10 @@ with Classification() as run:
     run.k_folds(5)
     best = run.filter_by(FilteringCriteriaClassification.accuracy)
 ```
+<!-- --8<-- [end:install] -->
 
 ## Mixed data: categories, dates, text and missing values
+<!-- --8<-- [start:mixed-data] -->
 
 Features don't have to be numbers. Text and pandas `category` columns, yes/no columns, dates, free text and
 missing values are handled without any preparation:
@@ -60,8 +69,10 @@ with Classification() as run:
   `run.set_hyper_parameters({"categorical_encoding": ["onehot", "target"]})`.
 - A saved model takes raw rows: text, unseen categories, new dates and missing values are encoded the same way.
 - polars DataFrames are accepted wherever pandas ones are.
+<!-- --8<-- [end:mixed-data] -->
 
 ## Data from PostgreSQL
+<!-- --8<-- [start:postgres] -->
 
 `postgres_set()` works like `set()`, but reads the features and the target with two SQL queries.
 Both must return the same rows in the same order (give them the same `ORDER BY`); the target query
@@ -77,8 +88,10 @@ with Classification() as run:
     )
     run.k_folds()
 ```
+<!-- --8<-- [end:postgres] -->
 
 ## Groups: rows that belong together
+<!-- --8<-- [start:groups] -->
 
 When several rows come from the same patient, user, store or session, testing on rows whose "siblings"
 were trained on gives optimistic scores. Pass `groups=` to `set()` (optional; without it nothing changes)
@@ -96,8 +109,10 @@ with Classification() as run:
 - `n_splits` can't be more than the number of groups; `leave_one_out()` is refused (use `leave_one_group_out()`).
 - `run.groups` returns the group of every row (the labels you passed) as a NumPy array, or `None` without groups.
 - Halving rounds and `feature_selection`'s 10% hold-out pick whole groups too.
+<!-- --8<-- [end:groups] -->
 
 ## Sample weights: some rows count more
+<!-- --8<-- [start:sample-weights] -->
 
 ```python
 with Regression() as run:
@@ -113,8 +128,10 @@ with Regression() as run:
   warning; its scores are still weighted.
 - The weights follow the rows: `set(time=)` sorts them, `feature_selection` holds them out with its rows, and
   halving rounds and groups keep them aligned. `run.sample_weight` returns them.
+<!-- --8<-- [end:sample-weights] -->
 
 ## Time series: never train on the future
+<!-- --8<-- [start:time-series] -->
 
 `time_series_split()` validates walk-forward (scikit-learn's `TimeSeriesSplit`): each split trains on
 everything before its test block and tests on the next block. The first block is only trained on.
@@ -152,8 +169,10 @@ with Regression() as run:
   so the rows left stay one unbroken stretch of time.
 - Halving search keeps every round big enough for the splits and `gap`.
 - Results get `validation == "time_series_split"`; the final model (`refit`) is fit on all rows.
+<!-- --8<-- [end:time-series] -->
 
 ## Execution tracking
+<!-- --8<-- [start:execution-tracking] -->
 
 Every stage of a run is recorded: what ran, where, when it started and finished, whether it PASSED,
 FAILED, was SKIPPED or CANCELLED and, for a failure, a plain-language reason, the exception type, the
@@ -174,8 +193,10 @@ and `run.save_json_log` (written into `log_dir`, set in the constructor:
 `Classification(log_dir="reports")`). `save_report()` adds the log to the
 report as its Execution Summary section; use `run.save_pdf_log` or `run.save_html_log` for a separate log file.
 See [docs/execution_tracking.md](https://github.com/shaizae/fitfleet/blob/master/docs/execution_tracking.md).
+<!-- --8<-- [end:execution-tracking] -->
 
 ## Search smarter than every combination
+<!-- --8<-- [start:search] -->
 
 The default tries every model x feature subset x hyper-parameter combination (grid). For large grids:
 
@@ -200,8 +221,10 @@ run.search_log                                    # what each round trained
   To get the subset the search settled on, take the best of the step before (`run.search_log` lists the
   steps).
 - Rounds are compared by `select_by` (default accuracy / r2), which takes any metric: `run.search("halving", select_by="roc_auc")`.
+<!-- --8<-- [end:search] -->
 
 ## Experiment report
+<!-- --8<-- [start:experiment-report] -->
 
 After a run, summarize every configuration it trained (classification or regression):
 
@@ -219,8 +242,10 @@ report.save_report("out", ReportFormat.dual)  # both files, from one rendering o
 report.roc_curves()                       # classification: {model: (fpr, tpr, auc)}, best config per model
 report.plot_roc_curves()
 ```
+<!-- --8<-- [end:experiment-report] -->
 
 ## Is #1 really better? Repeated CV and "tied with #1"
+<!-- --8<-- [start:tied-with-best] -->
 
 The best score of a run is often within noise of the next few. After `k_folds()` every configuration is
 compared with #1 fold by fold, so you can tell a real difference from a lucky split:
@@ -249,8 +274,10 @@ run.filter_by(tied=True, alpha=0.1)       # a smaller gap already counts as wors
 - The PDF / HTML experiment report shows how many configurations are tied with #1 in its summary, and the
   two columns in its leaderboard. A train / test split or `time_series_split()` has no comparable folds: no
   columns there, and `filter_by(tied=True)` raises.
+<!-- --8<-- [end:tied-with-best] -->
 
 ## Rank and filter by any metric
+<!-- --8<-- [start:metrics] -->
 
 `FilteringCriteriaClassification` and `FilteringCriteriaRegression` list every metric fitfleet computes.
 Everything that takes a metric - `filter_by()`, `experiment_report()`, `search(select_by=...)` and
@@ -287,8 +314,10 @@ run.filter_by(minority_recall, top=3)                 # your own metric
 - Metrics are computed from the stored out-of-sample predictions, so nothing is retrained. A result the metric
   can't be computed for (ROC AUC without `predict_proba`) ranks last and never passes a filter.
 - `filter_by()` without `top` / `at_least` / `at_most` returns the best result (all ties), refitted, as before.
+<!-- --8<-- [end:metrics] -->
 
 ### Plots and the PDF / HTML reports
+<!-- --8<-- [start:reports] -->
 
 `save_report` draws every plot that applies to the run and puts all of them in the report. The sections are:
 
@@ -363,8 +392,10 @@ best[0].save_report("out", ReportFormat.html)  # the same per-model report as HT
 
 The research behind the choice of plots, the architecture, and how to add a plot type are in
 [docs/visualization.md](https://github.com/shaizae/fitfleet/blob/master/docs/visualization.md).
+<!-- --8<-- [end:reports] -->
 
 ## Feature research
+<!-- --8<-- [start:feature-research] -->
 
 A stand-alone class (no `Classification` / `Regression` run needed) to understand the features before
 choosing them. The task is guessed from `y` (or pass `task="classification"` / `"regression"`).
@@ -411,8 +442,10 @@ e.g. `research.features.standard_scaler()`, is used by every method after it.
 Every method returns a DataFrame or Series. The statistical methods use the numeric columns only, with
 missing values filled by the median (`research.skipped` lists the others). The default model is a random
 forest; pass any scikit-learn estimator instead.
+<!-- --8<-- [end:feature-research] -->
 
 ## Sound when training is done
+<!-- --8<-- [start:sound] -->
 
 Pass `sound=` to hear when a run has finished. The sound plays once, when the object goes out of
 scope (the end of its `with` block, or when it is garbage-collected), and only if at least one
@@ -425,6 +458,8 @@ with Classification(sound=Sound.success) as run:   # or sound="success"
     run.set(X, y, models)
     run.k_folds(5)
     best = run.filter_by(FilteringCriteriaClassification.accuracy)
+<!-- --8<-- [end:sound] -->
+
 # the success sound plays here
 
 Classification.play_sound(Sound.chime)              # play one any time (a static method)
@@ -446,6 +481,7 @@ dependencies. They play with `winsound` on Windows, `afplay` on macOS and `papla
 if none of these is available, the terminal bell rings instead. Playing a sound never raises an error.
 
 ## Use a trained model
+<!-- --8<-- [start:saved-models] -->
 
 ```python
 path = best[0].save_model("models")       # a .joblib file in models/
@@ -461,8 +497,10 @@ Models saved before 0.2 (a bare estimator) still load.
 Renamed in 0.2: `fetchers` -> `features`, `fetcher_selection()` -> `feature_selection()`,
 `brut_force_features()` -> `brute_force_features()`. The old names were removed. Imports moved from
 `external_classes` / `utils` / `results` into the `fitfleet` package.
+<!-- --8<-- [end:saved-models] -->
 
 ## Usage notes
+<!-- --8<-- [start:usage-notes] -->
 
 - `train_test_split(ratio)`: `ratio` is the fraction of rows used for **training** (0.8 = 80% train).
 - Scalers and polynomial features (`pipeline.features.standard_scaler()` etc.) are refitted on the
@@ -474,8 +512,10 @@ Renamed in 0.2: `fetchers` -> `features`, `fetcher_selection()` -> `feature_sele
   models; the fitted model is a scikit-learn `Pipeline` that takes raw rows.
 - The worker pool is reused across runs on the same object. Use `with Classification() as c:` or
   call `c.close()` to stop the workers.
+<!-- --8<-- [end:usage-notes] -->
 
 ## Tests
+<!-- --8<-- [start:tests] -->
 
 ```
 pytest                              # unit tests (load tests are skipped)
@@ -500,7 +540,7 @@ docker compose up -d --wait
 FITFLEET_TEST_POSTGRES_URL=postgresql://postgres:pw@localhost:55432/postgres pytest tests/test_postgres.py
 docker compose down
 ```
-
+<!-- --8<-- [end:tests] -->
 
 ## Changes
 

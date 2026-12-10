@@ -7,6 +7,10 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## Unreleased
 
 ### Added
+- A documentation site, https://shaizae.github.io/fitfleet/ (MkDocs + Material): a guide page per topic,
+  sample reports, execution tracking, and an API reference read from the docstrings. The guide pages include
+  their text from `README.md`, which stays complete. `pip install -e ".[docs]"`, then `mkdocs serve`; CI builds
+  it with `--strict` on every push and publishes it to GitHub Pages from master.
 - README badges: tests, coverage and the PyPI version. CI updates the coverage badge on every push to master
   (`scripts/coverage_badge.py` writes `coverage.json` to the `badges` branch, shown through shields.io).
 - The minimum coverage (90%) moved from the CI command to `pyproject.toml` (`[tool.coverage.report] fail_under`),

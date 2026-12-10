@@ -1,0 +1,99 @@
+site_name: fitfleet
+site_description: Run many scikit-learn models x feature subsets x hyper-parameters in parallel, scored on the same folds.
+site_url: https://shaizae.github.io/fitfleet/
+repo_url: https://github.com/shaizae/fitfleet
+repo_name: shaizae/fitfleet
+edit_uri: edit/master/docs/
+copyright: MIT License
+
+# The guide pages take their text from README.md (snippets: --8<-- "README.md:<section>"), so the README
+# stays the one place to edit it. Build with: mkdocs serve (preview) / mkdocs build --strict (as CI does).
+docs_dir: docs
+exclude_docs: |
+  samples/make_samples.py
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true  # a section missing from README.md fails the build
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: ["."]
+          options:
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            members_order: source
+            inherited_members: true
+            filters: ["!^_"]
+            docstring_style: null
+            show_signature_annotations: true
+            separate_signature: true
+            merge_init_into_class: true
+
+nav:
+  - Home: index.md
+  - Guide:
+      - Getting started: guide/getting-started.md
+      - Mixed data: guide/mixed-data.md
+      - Data from PostgreSQL: guide/postgres.md
+      - Groups: guide/groups.md
+      - Sample weights: guide/sample-weights.md
+      - Time series: guide/time-series.md
+      - Search: guide/search.md
+      - Rank by any metric: guide/metrics.md
+      - "Is #1 really better?": guide/tied-with-best.md
+      - Experiment report: guide/experiment-report.md
+      - Plots and reports: guide/reports.md
+      - Feature research: guide/feature-research.md
+      - Use a trained model: guide/saved-models.md
+      - Sound when done: guide/sound.md
+      - Usage notes: guide/usage-notes.md
+  - Sample reports: samples.md
+  - Execution tracking: execution_tracking.md
+  - API reference:
+      - Classification and Regression: reference/runs.md
+      - Metrics and settings: reference/settings.md
+      - Saved models: reference/model.md
+      - Feature research: reference/feature-research.md
+      - Execution tracking: reference/tracking.md
+  - Development:
+      - Tests and benchmarks: development.md
+      - Visualization design: visualization.md
+  - Changelog: changelog.md
