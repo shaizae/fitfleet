@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 import numpy as np
 
+from fitfleet.distributions import Distribution
 from fitfleet.metrics import Metric, proba_classes
 from fitfleet.utils import FilteringCriteriaClassification, FilteringCriteriaRegression, is_fitted
 
@@ -166,7 +167,10 @@ class VisualizationContext:
         return cls(scope="experiment", task=report.task, metric=report.criteria.name,
                    maximize=bool(report.criteria.maximize), best=views[0], best_per_model=tuple(views),
                    leaderboard=board, fit_times=getattr(report, "fit_times", None),
-                   hyper_parameters=dict(report.hyper_parameters), feature_names=tuple(report.feature_names),
+                   # a range has no list of values to order by: the plots order what was sampled
+                   hyper_parameters={k: [] if isinstance(v, Distribution) else v
+                                     for k, v in report.hyper_parameters.items()},
+                   feature_names=tuple(report.feature_names),
                    preprocessing=tuple(report.preprocessing), n_rows=report.n_rows, n_columns=report.n_columns,
                    search_log=tuple(getattr(report, "search_log", ()) or ()),
                    colors=_colors([v.name for v in views]),

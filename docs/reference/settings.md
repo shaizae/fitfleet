@@ -13,3 +13,7 @@
 ::: fitfleet.ValidationType
 
 ::: fitfleet.Sound
+
+## Ranges of hyper-parameter values
+
+::: fitfleet.distributions

@@ -21,6 +21,7 @@ pip install -e .            # the library, from a clone
 pip install -e ".[dev]"     # + test tools
 pip install -e ".[docs]"    # + the documentation site (mkdocs serve)
 pip install "fitfleet[postgres]"  # + postgres_set() (psycopg)
+pip install "fitfleet[optuna]"    # + search("optuna") (Bayesian optimization)
 ```
 
 ```python
@@ -76,7 +77,9 @@ with Classification() as run:
 
 `postgres_set()` works like `set()`, but reads the features and the target with two SQL queries.
 Both must return the same rows in the same order (give them the same `ORDER BY`); the target query
-returns one column. Keyword arguments such as `categorical=` go to `set()`.
+returns one column. It takes the same arguments as `set()` (`categorical=`, `time=`, `sample_weight=`, ...),
+and `groups=` may also be a third query: one column, the group of each row, same rows and order.
+`params=` are passed with every query.
 
 ```python
 with Classification() as run:
@@ -85,6 +88,7 @@ with Classification() as run:
         features_query="SELECT age, city, spend FROM customers ORDER BY id",
         target_query="SELECT churned FROM customers ORDER BY id",
         models=[RandomForestClassifier(), LogisticRegression()],
+        groups="SELECT household_id FROM customers ORDER BY id",  # optional: or an array, as in set()
     )
     run.k_folds()
 ```
@@ -204,6 +208,7 @@ The default tries every model x feature subset x hyper-parameter combination (gr
 run.search("random", n_iter=200)                  # 200 combinations drawn at random
 run.search("halving", factor=3)                   # successive halving (below)
 run.search("halving", n_iter=500, min_rows=200)   # halving on a random sample of the grid
+run.search("optuna", n_iter=300)                  # Bayesian optimization with Optuna (below)
 run.forward_selection(max_features=10, tol=0.002) # greedy feature subsets instead of brute force
 run.backward_elimination(min_features=3)
 run.k_folds(5)
@@ -220,7 +225,30 @@ run.search_log                                    # what each round trained
   `tol`) are in the results too, and one of them can still top the leaderboard by a tiny, chance margin.
   To get the subset the search settled on, take the best of the step before (`run.search_log` lists the
   steps).
+- **optuna** (`pip install "fitfleet[optuna]"`): Optuna's TPE proposes `batch` configurations at a time
+  (default: one per worker process), the pool trains them, and their scores guide the next batch. It chooses
+  the model, the feature subset and each hyper-parameter. A configuration it proposes twice is scored once.
+  `pruner="halving"` or `"hyperband"` (or any `optuna.pruners` object) trains each batch on `min_rows` rows,
+  then `factor` x more, ..., and stops weak configurations early; only those that reach every row are results.
+  `sampler=` takes any optuna sampler (default TPE, seeded with `random_state`); afterwards `run.study` is the
+  optuna Study, for optuna's own plots. Not available with leave-one-out when pruning.
 - Rounds are compared by `select_by` (default accuracy / r2), which takes any metric: `run.search("halving", select_by="roc_auc")`.
+
+A hyper-parameter can be a range instead of a list. Random search, halving (both with `n_iter`) and optuna
+draw values from it; the grid search can't list it:
+
+```python
+from fitfleet import integers, loguniform, uniform
+
+run.set_hyper_parameters({
+    "C": loguniform(1e-3, 1e2),      # evenly spread on a log scale: 0.001-0.01 as likely as 10-100
+    "max_depth": integers(2, 12),    # whole numbers, both ends included (log=True for a log scale)
+    "subsample": uniform(0.5, 1.0),
+    "criterion": ["gini", "entropy"],  # lists still work, and mix with ranges
+})
+run.search("optuna", n_iter=200, pruner="halving")
+run.k_folds(5)
+```
 <!-- --8<-- [end:search] -->
 
 ## Experiment report

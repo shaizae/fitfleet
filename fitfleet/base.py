@@ -22,7 +22,8 @@ from fitfleet.features import Features
 from fitfleet.metrics import Metric, resolve as resolve_metric
 from fitfleet.utils.runs import RunsMixin
 from fitfleet.schema import ColumnSchema, id_like_columns, to_pandas
-from fitfleet.search import (Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features, rank,
+from fitfleet.distributions import Distribution
+from fitfleet.search import (RANGE_HELP, Candidate, CandidateSpace, FeatureSearch, SearchSettings, greedy_features, rank,
                             successive_halving)
 from fitfleet.significance import DEFAULT_ALPHA, compare_to_best
 from fitfleet.splitting import SplittingMixin
@@ -109,6 +110,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         self._search = SearchSettings()
         self._feature_search: FeatureSearch | None = None
         self.search_log: list[dict] = []  # one entry per round of the last run
+        self.study = None  # the optuna Study of the last run with search("optuna")
         # ExecutionTracker of the last run (its own one, or the enclosing tracker when the run was
         # started inside a tracked execution). Users see it only through the three log properties.
         self._execution = None
@@ -302,7 +304,13 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         return None if self._groups is None else int(self._groups.max()) + 1
 
     def postgres_set(self, connection: str | dict, features_query: str, target_query: str,
-                     models: list[BaseEstimator], params: Any = None, **set_kwargs):
+                     models: list[BaseEstimator], params: Any = None,
+                     categorical: list[str] | None = None, numeric: list[str] | None = None,
+                     ordinal: dict[str, list] | None = None, datetime: list[str] | None = None,
+                     text: list[str] | None = None, drop_ids: bool = True,
+                     groups: str | np.ndarray | Series | None = None,
+                     time: str | np.ndarray | Series | None = None,
+                     sample_weight: np.ndarray | Series | None = None):
         """Like set(), but the features and the target are read from PostgreSQL (needs psycopg:
         pip install fitfleet[postgres]).
 
@@ -311,19 +319,28 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         features_query: a SELECT returning one column per feature.
         target_query: a SELECT returning exactly one column: the target, for the same rows in the
         same order as features_query (give both the same ORDER BY).
-        params: optional query parameters, passed with both queries (e.g. %(name)s placeholders).
-        Other keyword arguments (categorical, numeric, ordinal, datetime, text, drop_ids, groups, time,
-        sample_weight) go to
-        set()."""
-        features, target = read_postgres(connection, features_query, target_query, params)
+        params: optional query parameters, passed with every query (e.g. %(name)s placeholders).
+        groups: a SELECT returning exactly one column, the group of each row (same rows, same
+        order), or the groups themselves as in set(); None = every row stands alone.
+        categorical, numeric, ordinal, datetime, text, drop_ids, time, sample_weight: as in set()."""
+        groups_query = groups if isinstance(groups, str) else None
+        features, target, group_frame = read_postgres(connection, features_query, target_query, params,
+                                                      groups_query)
         if features.shape[1] == 0 or len(features) == 0:
             raise ValueError("features_query returned no data")
-        if target.shape[1] != 1:
-            raise ValueError(f"target_query must return exactly one column, not {list(target.columns)}")
-        if len(target) != len(features):
-            raise ValueError(f"features_query returned {len(features)} rows but target_query {len(target)}: "
-                             f"both must return the same rows in the same order (use the same ORDER BY)")
-        self.set(features, target.iloc[:, 0], models, **set_kwargs)
+        for name, frame in (("target_query", target), ("groups query", group_frame)):
+            if frame is None:
+                continue
+            if frame.shape[1] != 1:
+                raise ValueError(f"{name} must return exactly one column, not {list(frame.columns)}")
+            if len(frame) != len(features):
+                raise ValueError(f"features_query returned {len(features)} rows but {name} {len(frame)}: "
+                                 f"both must return the same rows in the same order (use the same ORDER BY)")
+        if group_frame is not None:
+            groups = group_frame.iloc[:, 0]
+        self.set(features, target.iloc[:, 0], models, categorical=categorical, numeric=numeric,
+                 ordinal=ordinal, datetime=datetime, text=text, drop_ids=drop_ids, groups=groups,
+                 time=time, sample_weight=sample_weight)
 
     @staticmethod
     def process_limit(new_limit: int):
@@ -334,14 +351,26 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
     def set_hyper_parameters(self, hyper_parameter: dict[str, list[Any]]):
         """Values to try per parameter name; each applies to the models that have that parameter.
         "categorical_encoding" (e.g. ["onehot", "target"]) applies to every model: the encodings of
-        a mixed table's categorical columns are then compared on the same folds."""
+        a mixed table's categorical columns are then compared on the same folds.
+
+        A value can also be a range (fitfleet.distributions): loguniform(1e-3, 1e2), uniform(0, 1)
+        or integers(2, 12). A range is sampled, so it needs search("random" / "halving", n_iter=...)
+        or search("optuna", n_iter=...); the grid strategy can't list it."""
+        for name, values in hyper_parameter.items():
+            if isinstance(values, Distribution):
+                if name == ENCODING_PARAM:
+                    raise ValueError(f"{ENCODING_PARAM} takes a list of encodings, not a range")
+            elif isinstance(values, (str, bytes)) or not hasattr(values, "__iter__"):
+                raise TypeError(f"hyper-parameter {name!r}: give a list of values or a range "
+                                f"(loguniform / uniform / integers), not {values!r}")
         bad = [v for v in hyper_parameter.get(ENCODING_PARAM, []) if v not in ENCODINGS]
         if bad:
             raise ValueError(f"{ENCODING_PARAM} values must be in {list(ENCODINGS)}, not {bad}")
         self._hyper_parameter = hyper_parameter
 
     def search(self, strategy: str = "grid", n_iter: int | None = None, factor: float = 3,
-               min_rows: int | None = None, select_by=None):
+               min_rows: int | None = None, select_by=None, batch: int | None = None, pruner=None,
+               sampler=None):
         """How the next k_folds / train_test_split chooses what to train.
 
         grid    every model x feature subset x hyper-parameter combination (default).
@@ -349,11 +378,19 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         halving successive halving: all combinations (or a random n_iter of them) on a
                 small share of the rows, the best 1/factor on factor x more rows, ...,
                 the last round on all rows. min_rows = rows in the first round.
+        optuna  n_iter trials chosen by Optuna (pip install fitfleet[optuna]): it proposes `batch`
+                configurations at a time (default: one per worker process), the pool trains them
+                and their scores guide the next batch. The model, the feature subset and every
+                hyper-parameter are searched; give ranges (loguniform, uniform, integers) for
+                numbers. pruner="halving" or "hyperband" (or an optuna pruner) first trains each
+                trial on min_rows rows, then factor x more, ..., and stops the weak ones early.
+                sampler: an optuna sampler (default TPE, seeded with random_state). After the
+                run, `run.study` is the optuna Study (for optuna's own plots).
         select_by is the metric that decides who goes on (default accuracy / r2): a
         FilteringCriteria member, its name ("roc_auc", "mcc", ...) or a Metric - see fitfleet.metrics.
         """
         criteria = self._metric(select_by if select_by is not None else self.default_criteria, "select_by")
-        settings = SearchSettings(strategy, n_iter, factor, min_rows, criteria)
+        settings = SearchSettings(strategy, n_iter, factor, min_rows, criteria, batch, pruner, sampler)
         settings.validate()
         self._search = settings
         return self
@@ -594,21 +631,41 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
             return greedy_features(evaluate, space.tracks(), n_columns, self._feature_search, criteria,
                                    self.search_log)
         rng = np.random.default_rng(self.random_state)
+        self.study = None
+        if space.has_ranges and settings.n_iter is None:
+            raise ValueError(RANGE_HELP)
+        min_rows, min_groups = self._subsample_limits(settings, n_splits, len(rows), min_steps)
+
+        def subsample(n):
+            return self._subsample(rows, n, rng, min_groups)
+
+        if settings.strategy == "optuna":
+            from fitfleet.optuna_search import optuna_search
+            names = [type(td.model).__name__ for td in self._train_data]
+            results, self.study = optuna_search(
+                evaluate, space, names, settings, criteria, len(rows), subsample, min_rows,
+                self._process_limit, self.random_state, self.search_log)
+            return results
         if settings.n_iter is not None and settings.strategy in ("random", "halving"):
             candidates = space.sample(settings.n_iter, rng)
         else:
             candidates = space.all()
         if settings.strategy != "halving":
             return evaluate(candidates, None, "training")
+        return successive_halving(evaluate, candidates, subsample, len(rows),
+                                  min_rows, settings.factor, criteria, n_columns, self.search_log)
+
+    def _subsample_limits(self, settings: SearchSettings, n_splits: int, n_rows: int,
+                          min_steps: int | None) -> tuple[int, int]:
+        """(rows, groups) the smallest share of the rows a halving round or an optuna rung trains on
+        keeps: min_rows (default from the data, at most every row), and at least n_splits groups."""
         min_rows = settings.min_rows or self._default_min_rows(n_splits)
         min_groups = n_splits
         if min_steps is not None:
             min_groups = max(min_groups, min_steps)
             if self._groups is None:
                 min_rows = max(min_rows, min_steps)
-        min_rows = min(min_rows, len(rows))
-        return successive_halving(evaluate, candidates, lambda n: self._subsample(rows, n, rng, min_groups), len(rows),
-                                  min_rows, settings.factor, criteria, n_columns, self.search_log)
+        return min(min_rows, n_rows), min_groups
 
     def _fold_pieces(self, n_configurations: int, n_splits: int, repeats: int) -> int:
         """How many tasks k_folds splits each configuration's n_splits x repeats folds into: enough for

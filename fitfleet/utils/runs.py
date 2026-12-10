@@ -33,6 +33,14 @@ def _tracked_run(name: str, operation: str):
     return decorate
 
 
+def _once(cache: dict, rows: np.ndarray, make):
+    """make() for a set of rows, once: optuna trains every batch's rung on the same rows array, and
+    its folds go to shared memory only the first time. The cache holds the array, so its id stays unique."""
+    if id(rows) not in cache:
+        cache[id(rows)] = (rows, make())
+    return cache[id(rows)][1]
+
+
 class RunsMixin:
     """The run methods of BaseML (it provides the data, the pool and the search they use)."""
 
@@ -97,8 +105,8 @@ class RunsMixin:
         if repeats > 1 and (leave_one_out or (groups is not None and n_splits == self.n_groups)):
             raise ValueError("repeats > 1 needs k_folds: leave-one-out and leave-one-group-out always make "
                              "the same folds")
-        if leave_one_out and self._search.strategy == "halving" and self._feature_search is None:
-            raise ValueError("halving search needs k_folds or train_test_split, not leave-one-out")
+        if leave_one_out and self._search.subsamples and self._feature_search is None:
+            raise ValueError(f"{self._subsampling_search()} needs k_folds or train_test_split, not leave-one-out")
         self._start_run()
         mark_saved = self._saver(save, "leave_one_out" if leave_one_out else "k_folds")
         X, y = self._share_data()
@@ -112,14 +120,17 @@ class RunsMixin:
         validation = ValidationType.leave_one_out if leave_one_out else ValidationType.k_folds
         preprocessing = self.features.preprocessing
         round_number = count(1)
+        round_cache = {}
 
         def evaluate(candidates, rows, desc):
             round_folds, round_order = folds, order
             if rows is not None:  # halving round: fold ids for these rows only, -1 = row not used
-                ids = np.full(folds.shape, -1, dtype=np.int64)
-                ids[..., rows] = self._repeated_fold_ids(n_splits, shuffle, seeds, y.array[rows],
-                                                         None if groups is None else groups[rows])
-                round_folds, round_order = self._share_folds(ids, f"folds{next(round_number)}")
+                def share():
+                    ids = np.full(folds.shape, -1, dtype=np.int64)
+                    ids[..., rows] = self._repeated_fold_ids(n_splits, shuffle, seeds, y.array[rows],
+                                                             None if groups is None else groups[rows])
+                    return self._share_folds(ids, f"folds{next(round_number)}")
+                round_folds, round_order = _once(round_cache, rows, share)
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
                                                          number_of_folds=n_splits, shuffle=shuffle,
                                                          random_state=seed, folds=round_folds,
@@ -150,6 +161,10 @@ class RunsMixin:
         if self._groups is None:
             raise ValueError("leave_one_group_out needs groups: pass groups= to set()")
         return self.k_folds(n_splits=self.n_groups, shuffle=False, save=save)
+
+    def _subsampling_search(self) -> str:
+        """The search that trains on a share of the rows first, named for an error message."""
+        return "halving search" if self._search.strategy == "halving" else "optuna search with a pruner"
 
     # ------------------------------------------------------------------ saving while training
     def _save_settings(self, save: SaveSettings | None, validation: str) -> SaveSettings | None:
@@ -227,8 +242,8 @@ class RunsMixin:
             raise ValueError("n_splits must be greater than 1")
         if gap < 0:
             raise ValueError("gap must be 0 or more")
-        if test_size is not None and self._search.strategy == "halving" and self._feature_search is None:
-            raise ValueError("halving search trains on fewer rows each round: leave test_size at None")
+        if test_size is not None and self._search.subsamples and self._feature_search is None:
+            raise ValueError(f"{self._subsampling_search()} trains on fewer rows at first: leave test_size at None")
         groups = self._groups
         n_rows = len(self.targets.data)
         self._warn_time_order()
@@ -245,10 +260,10 @@ class RunsMixin:
         self._check_time_series_classes(cv_rows, positions, splits)
         min_steps = self._time_series_min_steps(n_splits, gap, test_size)
         min_rows = self._search.min_rows
-        if (self._search.strategy == "halving" and self._feature_search is None and groups is None
+        if (self._search.subsamples and self._feature_search is None and groups is None
                 and min_rows is not None and min_rows < min_steps):
-            raise ValueError(f"halving min_rows={min_rows} is too few for {n_splits} time series splits with "
-                             f"gap={gap}: use min_rows >= {min_steps}")
+            raise ValueError(f"{self._subsampling_search()} min_rows={min_rows} is too few for {n_splits} time "
+                             f"series splits with gap={gap}: use min_rows >= {min_steps}")
         self._start_run()
         mark_saved = self._saver(save, "time_series_split")
         self._holdout = None
@@ -257,6 +272,7 @@ class RunsMixin:
         X, y = self._share_data()
         preprocessing = self.features.preprocessing
         round_number = count(1)
+        round_cache = {}
 
         def share_folds(rows, name):
             positions = np.full(len(y.array), -1, dtype=np.int64)  # -1 = row not used
@@ -271,7 +287,8 @@ class RunsMixin:
         def evaluate(candidates, rows, desc):
             round_folds, round_order, round_splits = folds, order, time_splits
             if rows is not None:  # halving round: the subsample, still in time order
-                round_folds, round_order, round_splits = share_folds(np.sort(rows), f"folds{next(round_number)}")
+                round_folds, round_order, round_splits = _once(
+                    round_cache, rows, lambda: share_folds(np.sort(rows), f"folds{next(round_number)}"))
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
                                                          number_of_folds=n_splits, shuffle=False,
                                                          random_state=None, folds=round_folds,

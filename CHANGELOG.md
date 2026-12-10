@@ -7,6 +7,22 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 ## Unreleased
 
 ### Added
+- `search("optuna", n_iter=..., batch=..., pruner=..., sampler=...)`: Bayesian optimization with Optuna
+  (`pip install "fitfleet[optuna]"`). Optuna's TPE proposes a batch of configurations (default: one per worker
+  process), the process pool trains them, and their scores guide the next batch; it chooses the model, the
+  feature subset and every hyper-parameter, and scores a repeated configuration once. `pruner="halving"` /
+  `"hyperband"` (or an optuna pruner) trains each batch on `min_rows` rows, then `factor` x more, ..., stopping
+  weak configurations early; every trial sees the same rows at a rung. `run.study` is the optuna Study.
+- Ranges of hyper-parameter values: `set_hyper_parameters({"C": loguniform(1e-3, 1e2), "max_depth": integers(2, 12),
+  "subsample": uniform(0.5, 1)})`, next to lists. Random search and halving (with `n_iter`) draw from them,
+  optuna searches them; reports show them as `loguniform(0.001, 100.0)`. `set_hyper_parameters` now rejects a
+  value that is neither a list nor a range (a bare number or a string).
+- `postgres_set(groups=...)` also takes a SQL query: one column, the group of each row, same rows and order
+  as the other two queries (run on the same connection, with the same `params`). An array or Series works as in
+  `set()`.
+- `postgres_set()` lists `set()`'s arguments (`categorical`, `numeric`, `ordinal`, `datetime`, `text`, `drop_ids`,
+  `groups`, `time`, `sample_weight`) instead of taking `**set_kwargs`, so they show in its signature and a
+  misspelled one is an error. Calls that passed them by name are unchanged.
 - A documentation site, https://shaizae.github.io/fitfleet/ (MkDocs + Material): a guide page per topic,
   sample reports, execution tracking, and an API reference read from the docstrings. The guide pages include
   their text from `README.md`, which stays complete. `pip install -e ".[docs]"`, then `mkdocs serve`; CI builds

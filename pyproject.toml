@@ -44,6 +44,8 @@ Issues = "https://github.com/shaizae/fitfleet/issues"
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=5", "psutil>=6"]
 postgres = ["psycopg[binary]>=3.1"]
+# search("optuna", ...): Bayesian optimization of the configurations
+optuna = ["optuna>=4.0"]
 # the documentation site (mkdocs.yml): mkdocs serve / mkdocs build --strict
 docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 

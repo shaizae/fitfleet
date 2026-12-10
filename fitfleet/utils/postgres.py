@@ -37,14 +37,15 @@ def _query_frame(cursor, query: str, params) -> DataFrame:
     return frame
 
 
-def read_postgres(connection: str | dict, features_query: str, target_query: str,
-                  params) -> tuple[DataFrame, DataFrame]:
-    """Run both queries on one connection, closed afterwards."""
+def read_postgres(connection: str | dict, features_query: str, target_query: str, params,
+                  groups_query: str | None = None) -> tuple[DataFrame, DataFrame, DataFrame | None]:
+    """Run the queries on one connection, closed afterwards: (features, target, groups or None)."""
     conn = _connect(connection)
     try:
         with conn.cursor() as cursor:
             features = _query_frame(cursor, features_query, params)
             target = _query_frame(cursor, target_query, params)
+            groups = None if groups_query is None else _query_frame(cursor, groups_query, params)
     finally:
         conn.close()
-    return features, target
+    return features, target, groups
