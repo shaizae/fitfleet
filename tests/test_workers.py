@@ -1,8 +1,7 @@
 """Helpers of fitfleet/workers.py that a normal run reaches only in rare cases."""
 from types import SimpleNamespace
 
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -26,7 +25,7 @@ def test_restore_n_jobs_reaches_the_last_step_of_a_pipeline():
 
 def test_restore_n_jobs_leaves_other_models_alone():
     trained = RandomForestClassifier(n_jobs=1)
-    _restore_n_jobs(trained, LogisticRegression(n_jobs=3))  # a different model type: not the user's model
+    _restore_n_jobs(trained, ExtraTreesClassifier(n_jobs=3))  # a different model type: not the user's model
     assert trained.n_jobs == 1
     _restore_n_jobs(trained, object())  # no get_params
     assert trained.n_jobs == 1
