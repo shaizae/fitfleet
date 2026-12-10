@@ -7,6 +7,7 @@ Output (reports, plots, CSV, logs, models) goes into ./reports.
 The Postgres example runs only when FITFLEET_POSTGRES_URL is set
 (`docker compose up -d --wait` starts a database at postgresql://postgres:pw@localhost:55432/postgres).
 """
+import importlib.util
 import os
 import sys
 import uuid
@@ -23,7 +24,8 @@ from sklearn.tree import DecisionTreeClassifier
 
 import fitfleet
 from fitfleet import (Classification, ExecutionLog, ExecutionTracker, FeatureResearch, FilteringCriteriaClassification,
-                      FilteringCriteriaRegression, Regression, ReportFormat, SaveSettings, Sound)
+                      FilteringCriteriaRegression, Regression, ReportFormat, SaveSettings, Sound, integers,
+                      loguniform)
 
 OUT = Path("reports")
 
@@ -112,6 +114,18 @@ def search():
         run.search("halving", factor=3)  # successive halving on growing row counts
         run.k_folds(3)
         print(run.search_log)
+
+        # ranges instead of lists: random / halving (with n_iter) and optuna draw from them
+        run.set_hyper_parameters({"n_estimators": integers(10, 80), "C": loguniform(1e-2, 1e2)})
+        if importlib.util.find_spec("optuna"):  # pip install "fitfleet[optuna]"
+            run.search("optuna", n_iter=20, pruner="halving")  # Bayesian optimization, weak ones stopped early
+            run.k_folds(5)
+            print(run.search_log)
+            print("optuna's best trial:", run.study.best_params)
+        else:
+            run.search("random", n_iter=10)
+            run.k_folds(5)
+        run.set_hyper_parameters({"n_estimators": [20, 50], "C": [0.1, 1, 10]})
 
         run.search("grid")
         run.forward_selection(max_features=3, tol=0.001)  # greedy instead of brute force

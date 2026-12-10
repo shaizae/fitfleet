@@ -123,11 +123,48 @@ def test_params_passed_to_both_queries(fake_psycopg):
     assert executed == [("features", {"n": 6}), ("target", {"n": 6})]
 
 
-def test_set_kwargs_forwarded(fake_psycopg):
+def test_set_arguments_forwarded(fake_psycopg):
     run = Classification()
-    run.postgres_set("url", "features", "target", [LogisticRegression()], categorical=["x"])
+    weights = np.arange(1.0, 7.0)
+    run.postgres_set("url", "features", "target", [LogisticRegression()], categorical=["x"],
+                     sample_weight=weights)
     categorical = [run.features.schema.columns[i] for i in run.features.schema.categorical_index]
     assert "x" in categorical
+    np.testing.assert_array_equal(run.sample_weight, weights)
+
+
+def test_only_the_arguments_of_set_are_accepted(fake_psycopg):
+    with pytest.raises(TypeError, match="categorcal"):
+        Classification().postgres_set("url", "features", "target", [LogisticRegression()], categorcal=["x"])
+
+
+def test_groups_from_a_query(fake_psycopg):
+    fake_psycopg["results"]["groups"] = (["store"], [(Decimal(1),), (1,), (2,), (2,), (3,), (3,)])
+    run = Classification()
+    run.postgres_set("url", "features", "target", [LogisticRegression()], params={"n": 6}, groups="groups")
+    assert run.n_groups == 3
+    np.testing.assert_array_equal(run.groups, [1, 1, 2, 2, 3, 3])
+    executed = fake_psycopg["connections"][0].cursor_obj.executed
+    assert executed == [("features", {"n": 6}), ("target", {"n": 6}), ("groups", {"n": 6})]  # one connection
+
+
+def test_groups_as_values(fake_psycopg):
+    run = Classification()
+    run.postgres_set("url", "features", "target", [LogisticRegression()], groups=np.array([1, 1, 2, 2, 3, 3]))
+    assert run.n_groups == 3
+    assert len(fake_psycopg["connections"][0].cursor_obj.executed) == 2  # no groups query
+
+
+def test_groups_query_with_two_columns(fake_psycopg):
+    fake_psycopg["results"]["groups"] = (["a", "b"], [(1, 2)] * 6)
+    with pytest.raises(ValueError, match="groups query must return exactly one column"):
+        Classification().postgres_set("url", "features", "target", [LogisticRegression()], groups="groups")
+
+
+def test_groups_query_row_count_mismatch(fake_psycopg):
+    fake_psycopg["results"]["groups"] = (["store"], [(1,)] * 5)
+    with pytest.raises(ValueError, match="6 rows but groups query 5"):
+        Classification().postgres_set("url", "features", "target", [LogisticRegression()], groups="groups")
 
 
 def test_target_with_two_columns(fake_psycopg):
@@ -168,15 +205,18 @@ def test_live_postgres():
     table = f"fitfleet_test_{uuid.uuid4().hex[:8]}"
     rng = np.random.default_rng(0)
     with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute(f"CREATE TABLE {table} (id int, x double precision, city text, spend numeric, label int)")
+        conn.execute(f"CREATE TABLE {table} (id int, x double precision, city text, spend numeric, label int, "
+                     f"store int)")
         with conn.cursor() as cur:
-            cur.executemany(f"INSERT INTO {table} VALUES (%s, %s, %s, %s, %s)",
-                            [(i, float(rng.normal()), "ab"[i % 2], Decimal(i), i % 2) for i in range(40)])
+            cur.executemany(f"INSERT INTO {table} VALUES (%s, %s, %s, %s, %s, %s)",
+                            [(i, float(rng.normal()), "ab"[i % 2], Decimal(i), i % 2, i // 4) for i in range(40)])
     try:
         with Classification() as run:
             run.postgres_set(url, f"SELECT x, city, spend FROM {table} ORDER BY id",
-                             f"SELECT label FROM {table} ORDER BY id", [DecisionTreeClassifier()])
+                             f"SELECT label FROM {table} ORDER BY id", [DecisionTreeClassifier()],
+                             groups=f"SELECT store FROM {table} ORDER BY id")
             assert run.features.raw_data.shape[0] == 40
+            assert run.n_groups == 10
             assert len(run.k_folds(n_splits=2)) == 1
     finally:
         with psycopg.connect(url, autocommit=True) as conn:

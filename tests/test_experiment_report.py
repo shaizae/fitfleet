@@ -7,6 +7,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 from fitfleet import Classification, FilteringCriteriaRegression, Regression
 from fitfleet.results.experiment import ExperimentReport
+from sklearn_compat import logistic_strength
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +24,7 @@ def classification_report():
     with Classification() as run:
         run.random_state = 0
         run.set(X, pd.Series(d.target), [DecisionTreeClassifier(random_state=0), LogisticRegression(max_iter=500)])
-        run.set_hyper_parameters({"max_depth": [1, 3], "C": [0.01, 1.0]})
+        run.set_hyper_parameters({"max_depth": [1, 3], **logistic_strength(0.01, 1.0)})
         run.k_folds(3)
         return run.experiment_report()
 
@@ -117,8 +118,9 @@ def test_regression_has_no_roc(regression_run_report):
 def test_report_lists_features_and_hyper_parameters(classification_report):
     rep = classification_report
     assert rep.feature_names == list(load_iris().feature_names)
-    assert rep.hyper_parameters == {"max_depth": [1, 3], "C": [0.01, 1.0]}
+    assert rep.hyper_parameters == {"max_depth": [1, 3], **logistic_strength(0.01, 1.0)}
     text = str(rep)
     assert "Experiment setup" in text and "petal width (cm)" in text
-    assert "max_depth" in text and "[0.01, 1.0]" in text
+    (strength,) = logistic_strength(0.01, 1.0).values()
+    assert "max_depth" in text and str(strength) in text
     assert "Feature subsets tried: 1" in text

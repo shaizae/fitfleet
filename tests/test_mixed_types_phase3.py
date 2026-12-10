@@ -14,6 +14,7 @@ from fitfleet.feature_research import FeatureResearch
 from fitfleet.model import load
 from fitfleet.schema import ColumnKind, ColumnSchema, looks_like_text
 from fitfleet.utils import FilteringCriteriaClassification
+from sklearn_compat import logistic_strength
 
 GOOD = ["great product works perfectly", "love it excellent quality", "fantastic value very happy",
         "works great highly recommend", "excellent build quality love it"]
@@ -125,7 +126,7 @@ def test_encoding_is_searched_like_a_hyper_parameter():
     with Classification() as cls:
         cls.random_state = 0
         cls.set(X, y, [LogisticRegression(max_iter=500), RandomForestClassifier(30, random_state=0)])
-        cls.set_hyper_parameters({"categorical_encoding": ["onehot", "target"], "C": [1.0]})
+        cls.set_hyper_parameters({"categorical_encoding": ["onehot", "target"], **logistic_strength(1.0)})
         results = cls.k_folds(3)
         assert len(results) == 4  # 2 models x 2 encodings
         assert sorted(r.params["categorical_encoding"] for r in results) == ["onehot", "onehot", "target", "target"]

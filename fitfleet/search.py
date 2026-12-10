@@ -9,6 +9,9 @@ trains each batch in the process pool, so every round still uses every core.
 - halving:  successive halving. Every candidate is trained on a small share of the
             rows; the best 1/factor go on to a round with factor x more rows, until
             the last round, which uses all rows. Can start from a random sample.
+- optuna:   Bayesian optimization (fitfleet/optuna_search.py, needs `pip install fitfleet[optuna]`):
+            Optuna proposes a batch of candidates, the pool trains them, their scores steer the
+            next batch. Can prune weak candidates on a share of the rows, as halving does.
 - forward / backward feature selection: a greedy alternative to brute_force_features().
             Per model x hyper-parameter combination, add (or remove) the one feature
             that helps most, until no step improves the score. n^2/2 subsets, not 2^n.
@@ -25,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Sequence
 
 import numpy as np
 
+from fitfleet.distributions import Distribution
 from fitfleet.metrics import Metric
 from fitfleet.encoding import ENCODING_PARAM
 
@@ -34,7 +38,8 @@ if TYPE_CHECKING:
     from fitfleet.results.base import BaseResults
     from fitfleet.utils import FilteringCriteriaClassification, FilteringCriteriaRegression
 
-STRATEGIES = ("grid", "random", "halving")
+STRATEGIES = ("grid", "random", "halving", "optuna")
+PRUNERS = ("halving", "hyperband")
 DIRECTIONS = ("forward", "backward")
 
 
@@ -53,23 +58,43 @@ class Candidate(NamedTuple):
 class SearchSettings:
     """How to pick the candidates to train (see the module docstring for the strategies).
 
-    `n_iter` is the sample size for random search and an optional sample to start from for
-    halving. Halving keeps 1/`factor` of the candidates per round and gives the next round
-    `factor` x more rows; `min_rows` is the rows in its first round (default: from the data).
-    `criteria` is the metric used to compare candidates between rounds.
+    `n_iter` is the sample size for random search, an optional sample to start from for
+    halving, and the number of trials for optuna. Halving keeps 1/`factor` of the candidates per
+    round and gives the next round `factor` x more rows; `min_rows` is the rows in its first round
+    (default: from the data). `criteria` is the metric used to compare candidates.
+    Optuna only: `batch` trials are trained at a time (None = one per worker process); `pruner`
+    ("halving", "hyperband" or an optuna pruner) stops weak trials on a share of the rows, the
+    shares growing by `factor` from `min_rows`; `sampler` is an optuna sampler (default TPE).
     """
     strategy: str = "grid"
     n_iter: int | None = None
     factor: float = 3.0
     min_rows: int | None = None
     criteria: object = None
+    batch: int | None = None
+    pruner: object = None
+    sampler: object = None
+
+    @property
+    def subsamples(self) -> bool:
+        """Whether some rounds train on a share of the rows (halving, or optuna with a pruner)."""
+        return self.strategy == "halving" or (self.strategy == "optuna" and self.pruner is not None)
 
     def validate(self) -> None:
         """Raise ValueError if a setting is out of range or missing for the strategy."""
         if self.strategy not in STRATEGIES:
             raise ValueError(f"search strategy must be one of {list(STRATEGIES)}, not {self.strategy!r}")
-        if self.strategy == "random" and self.n_iter is None:
-            raise ValueError("random search needs n_iter (how many configurations to try)")
+        if self.strategy in ("random", "optuna") and self.n_iter is None:
+            raise ValueError(f"{self.strategy} search needs n_iter (how many configurations to try)")
+        if self.strategy != "optuna" and (self.batch, self.pruner, self.sampler) != (None, None, None):
+            raise ValueError("batch, pruner and sampler are settings of the optuna strategy")
+        if self.batch is not None and (isinstance(self.batch, bool) or not isinstance(self.batch, int)
+                                       or self.batch < 1):
+            raise ValueError("batch must be a whole number >= 1")
+        if isinstance(self.pruner, str) and self.pruner not in PRUNERS:
+            raise ValueError(f"pruner must be one of {list(PRUNERS)} or an optuna pruner, not {self.pruner!r}")
+        if self.pruner is not None and not isinstance(self.pruner, str) and not hasattr(self.pruner, "prune"):
+            raise TypeError("pruner must be 'halving', 'hyperband' or an optuna pruner (optuna.pruners)")
         if self.n_iter is not None and (not isinstance(self.n_iter, int) or self.n_iter < 1):
             raise ValueError("n_iter must be a whole number >= 1")
         if not self.factor > 1:
@@ -137,27 +162,48 @@ def rank(results: list[BaseResults], criteria: Metric, n_columns: int,
     return sorted(results, key=key)
 
 
-def hyper_parameter_combinations(model: BaseEstimator, grid: dict[str, list]) -> list[dict[str, Any]]:
-    """Every combination of the grid values this model has a parameter for ([{}] if none).
-    "categorical_encoding" (fitfleet.encoding.ENCODING_PARAM) applies to every model."""
+def model_keys(model: BaseEstimator, grid: dict) -> list[str]:
+    """The grid entries that apply to this model: the parameters it has, and "categorical_encoding"
+    (fitfleet.encoding.ENCODING_PARAM), which applies to every model."""
     params = model.get_params(deep=False) if hasattr(model, "get_params") else vars(model)
-    keys = [k for k in grid if k in params or k == ENCODING_PARAM]
+    return [k for k in grid if k in params or k == ENCODING_PARAM]
+
+
+def hyper_parameter_combinations(model: BaseEstimator, grid: dict[str, list]) -> list[dict[str, Any]]:
+    """Every combination of the grid values this model has a parameter for ([{}] if none)."""
+    keys = model_keys(model, grid)
     return [dict(zip(keys, values)) for values in product(*(grid[k] for k in keys))]
+
+
+RANGE_HELP = ("a range of values (loguniform / uniform / integers) can't be listed one by one: use "
+              "search('random', n_iter=...), search('halving', n_iter=...) or search('optuna', n_iter=...)")
 
 
 class CandidateSpace:
     """models x feature sets x hyper-parameter combinations, without building them all:
-    random search draws indexes into the space, so 2^n feature subsets never sit in memory."""
+    random search draws indexes into the space, so 2^n feature subsets never sit in memory.
+
+    Grid entries that are ranges (fitfleet.distributions) are not part of the index: a candidate
+    drawn by sample() gets a value drawn from each range its model has."""
 
     def __init__(self, models: list[BaseEstimator], feature_sets: list[Sequence[int] | None],
-                 grid: dict[str, list]) -> None:
+                 grid: dict) -> None:
         """Index the space; `feature_sets` are column index lists (None = every column)."""
         self.feature_sets = [tuple(int(i) for i in f) if f is not None else None for f in feature_sets]
-        self.params = [hyper_parameter_combinations(m, grid) for m in models]
+        self.ranges = {k: v for k, v in grid.items() if isinstance(v, Distribution)}
+        self.lists = {k: v for k, v in grid.items() if not isinstance(v, Distribution)}
+        self.params = [hyper_parameter_combinations(m, self.lists) for m in models]
+        self.list_keys = [model_keys(m, self.lists) for m in models]
+        self.range_keys = [model_keys(m, self.ranges) for m in models]
         self.sizes = [len(self.feature_sets) * len(p) for p in self.params]
 
+    @property
+    def has_ranges(self) -> bool:
+        """Whether some model has a parameter given as a range, so the space can't be listed."""
+        return any(self.range_keys)
+
     def __len__(self) -> int:
-        """Number of candidates in the space."""
+        """Number of candidates in the space (ranges not counted: see has_ranges)."""
         return sum(self.sizes)
 
     def __getitem__(self, index: int) -> Candidate:
@@ -171,17 +217,30 @@ class CandidateSpace:
 
     def all(self) -> list[Candidate]:
         """Every candidate, in index order."""
+        if self.has_ranges:
+            raise ValueError(f"the grid strategy tries every candidate, but {RANGE_HELP}")
         return [self[i] for i in range(len(self))]
 
     def sample(self, n: int, rng: np.random.Generator) -> list[Candidate]:
-        """`n` distinct candidates drawn with `rng`, in index order (all of them if n >= the space)."""
-        if n >= len(self):
-            return self.all()
-        picks = rng.choice(len(self), size=n, replace=False)
-        return [self[int(i)] for i in np.sort(picks)]
+        """`n` candidates drawn with `rng`, in index order. Without ranges they are distinct (all of
+        them if n >= the space); with ranges each gets its own draw from every range its model has."""
+        if not self.has_ranges:
+            if n >= len(self):
+                return self.all()
+            picks = rng.choice(len(self), size=n, replace=False)
+            return [self[int(i)] for i in np.sort(picks)]
+        candidates = []
+        for i in np.sort(rng.integers(len(self), size=n)):
+            c = self[int(i)]
+            drawn = {k: self.ranges[k].sample(rng) for k in self.range_keys[c.model]}
+            candidates.append(c._replace(params={**c.params, **drawn}))
+        return candidates
 
     def tracks(self) -> list[tuple[int, dict]]:
         """(model, hyper-parameters) pairs: the starting points of a greedy feature search."""
+        if self.has_ranges:
+            raise ValueError(f"forward / backward feature selection tries every hyper-parameter combination, "
+                             f"but {RANGE_HELP.split(': use')[0]}: give lists")
         return [(m, p) for m, combos in enumerate(self.params) for p in combos]
 
 
