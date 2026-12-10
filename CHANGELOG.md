@@ -19,6 +19,7 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   idle workers exit normally so they save it). `workers.py` was reported at 70% while the tests ran nearly all
   of it; it is at 100%, and the total at 96%. New tests for `_restore_n_jobs` and for a save folder that can't
   be created.
+  Coverage's data files (one per process during a run) are written to the hidden `.coverage_data/` folder.
 - Tests for code that had none: the end-of-run sound (`Sound.wav_bytes()`, `play_sound`, playing once at exit),
   `SavedModel` given numpy rows (also on a mixed table) and its `__str__`, pickling / comparing a `Metric`,
   `score_holdout()` on a classifier (probabilities), the regression report's additional metrics,
@@ -29,6 +30,9 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   `alpha` (= 1/C; `C` is removed in 1.14). Test grids tune it through `tests/sklearn_compat.py`, which picks the
   name the installed version has, and `benchmarks/big_data.py` does the same. Note for your own grids: from
   1.10 a grid key `"alpha"` also reaches `LogisticRegression`, since a key goes to every model that has it.
+- The per-class metrics plot passes `average=None` to `precision_recall_fscore_support`: scikit-learn 1.12
+  changes its default to `"binary"`, which would have turned the per-class bars into one number. A test no
+  longer uses `DataFrame.join(rsuffix=...)`, which pandas deprecates.
 
 ### Changed
 - Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/utils/runs.py` and its row-splitting

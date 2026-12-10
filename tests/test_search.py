@@ -113,7 +113,7 @@ def test_halving_drops_a_useless_model(iris):
     noise = X.assign(**{c: np.random.default_rng(0).normal(size=len(X)) for c in X.columns})
     with Classification() as run:
         run.random_state = 0
-        run.set(noise.join(X, rsuffix="_real"), y, [LogisticRegression(max_iter=500)])
+        run.set(pd.concat([noise, X.add_suffix("_real")], axis=1), y, [LogisticRegression(max_iter=500)])
         run._features_index = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1], [2, 3], [4, 5], [6, 7], [0, 4], [1, 5], [2, 6]]
         run._all_features = False
         run.search("halving", factor=3, min_rows=45)

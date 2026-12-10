@@ -62,6 +62,8 @@ source = ["fitfleet"]
 # only when it exits normally, so the tests close idle pools gracefully (tests/conftest.py).
 concurrency = ["multiprocessing", "thread"]
 parallel = true
+# All data files (one per process while tests run, then the combined one) go in this hidden folder.
+data_file = ".coverage_data/.coverage"
 
 [tool.coverage.report]
 # The minimum CI enforces (`pytest --cov`), and anyone running it locally. The margin allows for code that

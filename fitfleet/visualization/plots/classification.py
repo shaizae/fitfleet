@@ -165,7 +165,8 @@ def _per_class(ctx, _):
     predictions(view)
     codes = view.class_codes()
     need(len(codes) <= MAX_CLASSES, f"{len(codes)} classes: too many to chart")
-    p, r, f, support = precision_recall_fscore_support(view.y_true, view.y_pred, labels=codes, zero_division=0)
+    p, r, f, support = precision_recall_fscore_support(view.y_true, view.y_pred, labels=codes, average=None,
+                                                       zero_division=0)  # per class; the default becomes "binary" in 1.12
     matrix = np.column_stack([p, r, f])
     fig, ax = new_figure(5.2, 0.38 * len(codes) + 1.5)
     ax.imshow(matrix, cmap=SEQUENTIAL, vmin=0, vmax=1, aspect="auto")
