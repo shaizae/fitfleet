@@ -10,6 +10,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 from fitfleet import Classification
 from fitfleet.visualization.plots._common import grid_order, plain, value_key
+from sklearn_compat import LOGISTIC_STRENGTH, logistic_strength
 
 
 @pytest.fixture(scope="module")
@@ -18,7 +19,7 @@ def numpy_grid_report():
     with Classification() as run:
         run.random_state = 0
         run.set(pd.DataFrame(X), y, [LogisticRegression(max_iter=500), DecisionTreeClassifier(random_state=0)])
-        run.set_hyper_parameters({"C": list(np.round(np.logspace(-2, 1, 4), 4)),       # np.float64
+        run.set_hyper_parameters({**logistic_strength(*np.round(np.logspace(-2, 1, 4), 4)),  # np.float64
                                   "max_depth": list(np.arange(1, 4)) + [None],         # np.int64 and None
                                   "min_samples_leaf": list(np.arange(1, 3)),
                                   "fit_intercept": [np.True_, np.False_]})             # np.bool_
@@ -31,21 +32,24 @@ def test_leaderboard_stores_numpy_values_as_numbers(numpy_grid_report):
     tree = [p for p in params if "max_depth" in p]
     assert {p["max_depth"] for p in tree} == {1, 2, 3, None}  # numbers, not "1", "2", "3"
     assert {type(p["min_samples_leaf"]) for p in tree} == {int}
-    logistic = [p for p in params if "C" in p]
+    logistic = [p for p in params if LOGISTIC_STRENGTH in p]
     assert {p["fit_intercept"] for p in logistic} == {True, False}
-    assert {type(p["C"]) for p in logistic} == {float}
+    assert {type(p[LOGISTIC_STRENGTH]) for p in logistic} == {float}
 
 
 def test_sensitivity_and_heatmap_plots_draw_with_a_numpy_grid(numpy_grid_report):
     viz = numpy_grid_report.visualize()
     by_key = {r.key: r for r in viz}
-    for key in ("hp_sensitivity:C", "hp_sensitivity:max_depth", "hp_sensitivity:min_samples_leaf",
+    for key in (f"hp_sensitivity:{LOGISTIC_STRENGTH}", "hp_sensitivity:max_depth",
+                "hp_sensitivity:min_samples_leaf",
                 "hp_sensitivity:fit_intercept", "hp_heatmap:DecisionTreeClassifier",
                 "hp_heatmap:LogisticRegression"):
         assert key in by_key and by_key[key].ok, (key, by_key.get(key) and by_key[key].reason)
     assert not viz.failed, [(r.key, r.reason) for r in viz.failed]
     # the best value is named as the grid gives it, in plain numbers
-    assert by_key["hp_sensitivity:C"].metrics["LogisticRegression best C"].split(" (")[0] in {"0.01", "0.1", "1.0", "10.0"}
+    best = by_key[f"hp_sensitivity:{LOGISTIC_STRENGTH}"].metrics[f"LogisticRegression best {LOGISTIC_STRENGTH}"]
+    grid = numpy_grid_report.hyper_parameters[LOGISTIC_STRENGTH]
+    assert best.split(" (")[0] in {str(float(v)) for v in grid}
 
 
 def test_sensitivity_points_follow_the_grid_order(numpy_grid_report):

@@ -15,6 +15,7 @@ from fitfleet.utils import create_shared_memory, SharedMemory
 from fitfleet.train_data import KFoldsTrainData
 from fitfleet.results.classification import ClassificationResults
 from fitfleet.workers import _fold_splits
+from sklearn_compat import logistic_strength
 
 
 # ---------------------------------------------------------------------- pure helpers
@@ -82,7 +83,7 @@ def iris_run(iris, models=None):
 
 def test_random_search_trains_n_iter_configurations(iris):
     with iris_run(iris) as run:
-        run.set_hyper_parameters({"C": [0.01, 0.1, 1, 10], "n_neighbors": [1, 3, 5, 7, 9]})
+        run.set_hyper_parameters({**logistic_strength(0.01, 0.1, 1, 10), "n_neighbors": [1, 3, 5, 7, 9]})
         run.search("random", n_iter=4)
         results = run.k_folds(3)
         assert len(results) == 4
@@ -94,7 +95,7 @@ def test_random_search_trains_n_iter_configurations(iris):
 
 def test_halving_keeps_the_best_and_ends_on_all_rows(iris):
     with iris_run(iris) as run:
-        run.set_hyper_parameters({"C": [0.001, 0.01, 0.1, 1, 10], "n_neighbors": [1, 3, 5, 7]})
+        run.set_hyper_parameters({**logistic_strength(0.001, 0.01, 0.1, 1, 10), "n_neighbors": [1, 3, 5, 7]})
         run.search("halving", factor=3, min_rows=30)
         results = run.k_folds(3)
         log = run.search_log
@@ -122,7 +123,7 @@ def test_halving_drops_a_useless_model(iris):
 
 def test_halving_with_train_test_split_keeps_the_test_rows(iris):
     with iris_run(iris) as run:
-        run.set_hyper_parameters({"C": [0.01, 0.1, 1, 10], "n_neighbors": [1, 3, 5, 7, 9]})
+        run.set_hyper_parameters({**logistic_strength(0.01, 0.1, 1, 10), "n_neighbors": [1, 3, 5, 7, 9]})
         run.search("halving", n_iter=6, factor=2, min_rows=30)
         results = run.train_test_split(0.8)
         assert run.search_log[0]["configurations"] == 6

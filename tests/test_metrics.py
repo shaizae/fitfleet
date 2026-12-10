@@ -14,6 +14,7 @@ from sklearn.tree import DecisionTreeClassifier
 from fitfleet import Classification, Metric, Regression
 from fitfleet import FilteringCriteriaClassification as C, FilteringCriteriaRegression as R
 from fitfleet.metrics import resolve
+from sklearn_compat import logistic_strength
 
 Y = np.array([0, 0, 1, 1, 1, 0])
 PRED = np.array([0, 1, 1, 1, 0, 0])
@@ -106,7 +107,7 @@ def run(imbalanced):
         run.random_state = 0
         # SVC has no predict_proba: probability metrics are NaN for it
         run.set(X, y, [LogisticRegression(), DecisionTreeClassifier(random_state=0), SVC()])
-        run.set_hyper_parameters({"C": [0.01, 1.0], "max_depth": [1, 4]})
+        run.set_hyper_parameters({**logistic_strength(0.01, 1.0), "max_depth": [1, 4]})
         run.k_folds(3)
         yield run
 
@@ -188,7 +189,7 @@ def test_halving_selects_by_any_metric(imbalanced):
     with Classification() as run:
         run.random_state = 0
         run.set(X, y, [LogisticRegression(), DecisionTreeClassifier(random_state=0)])
-        run.set_hyper_parameters({"C": [0.001, 0.01, 0.1, 1.0], "max_depth": [1, 2, 3, 6]})
+        run.set_hyper_parameters({**logistic_strength(0.001, 0.01, 0.1, 1.0), "max_depth": [1, 2, 3, 6]})
         run.search("halving", select_by=C.balanced_accuracy, factor=2)
         results = run.k_folds(3)
     assert results and run._search.criteria == C.balanced_accuracy

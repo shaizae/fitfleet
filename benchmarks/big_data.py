@@ -181,8 +181,11 @@ class RamMonitor:
 
 # ------------------------------------------------------------------ scenarios
 # each key applies to the models that have that parameter (HistGradientBoosting 6, RandomForest 3,
-# DecisionTree 3, LogisticRegression / Ridge 2 = 14 configurations)
-STRESS_GRID = {"max_depth": [6, 10, 14], "learning_rate": [0.05, 0.1], "C": [0.1, 1.0], "alpha": [0.1, 1.0]}
+# DecisionTree 3, LogisticRegression / Ridge 2 = 14 configurations). From scikit-learn 1.10 "alpha"
+# (= 1/C) is LogisticRegression's strength too and its "C" is deprecated, so "C" only before 1.10.
+STRESS_GRID = {"max_depth": [6, 10, 14], "learning_rate": [0.05, 0.1], "alpha": [0.1, 1.0]}
+if "alpha" not in LogisticRegression().get_params():
+    STRESS_GRID["C"] = [0.1, 1.0]
 
 
 def run_scenario(name: str, run: Classification | Regression):

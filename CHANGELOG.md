@@ -24,6 +24,12 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   `score_holdout()` on a classifier (probabilities), the regression report's additional metrics,
   `ColumnSchema.describe()` and `encode()` with a missing column.
 
+### Fixed
+- The tests pass on scikit-learn 1.10, where `LogisticRegression` lost `n_jobs` and deprecated `C` in favour of
+  `alpha` (= 1/C; `C` is removed in 1.14). Test grids tune it through `tests/sklearn_compat.py`, which picks the
+  name the installed version has, and `benchmarks/big_data.py` does the same. Note for your own grids: from
+  1.10 a grid key `"alpha"` also reaches `LogisticRegression`, since a key goes to every model that has it.
+
 ### Changed
 - Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/utils/runs.py` and its row-splitting
   helpers to `fitfleet/splitting.py` (`BaseML` still has every method); duplicated helpers merged (the proba

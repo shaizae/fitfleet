@@ -19,6 +19,7 @@ from fitfleet.visualization.core import (Rendered, Visualization, VisualizationM
                                          _figure_to_png)
 from fitfleet.visualization.html import SCRIPT, explorable_table
 from fitfleet.visualization.pdf import PdfReport
+from sklearn_compat import logistic_strength
 
 matplotlib.use("Agg")
 
@@ -124,7 +125,7 @@ def run_report(tmp_path_factory):
         run.random_state = 0
         run.set(pd.DataFrame(X, columns=list("abcd")), y,
                 [LogisticRegression(max_iter=500), DecisionTreeClassifier(random_state=0), DummyClassifier()])
-        run.set_hyper_parameters({"C": [0.01, 0.1, 1, 10], "max_depth": [1, 2, 3, 4, 5, 6]})
+        run.set_hyper_parameters({**logistic_strength(0.01, 0.1, 1, 10), "max_depth": [1, 2, 3, 4, 5, 6]})
         run.k_folds(4, repeats=2)
         report = run.experiment_report()
         report.top = 5
