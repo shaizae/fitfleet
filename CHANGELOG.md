@@ -6,6 +6,24 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 
 ## Unreleased
 
+### Added
+- A documentation site, https://shaizae.github.io/fitfleet/ (MkDocs + Material): a guide page per topic,
+  sample reports, execution tracking, and an API reference read from the docstrings. The guide pages include
+  their text from `README.md`, which stays complete. `pip install -e ".[docs]"`, then `mkdocs serve`; CI builds
+  it with `--strict` on every push and publishes it to GitHub Pages from master.
+- README badges: tests, coverage and the PyPI version. CI updates the coverage badge on every push to master
+  (`scripts/coverage_badge.py` writes `coverage.json` to the `badges` branch, shown through shields.io).
+- The minimum coverage (90%) moved from the CI command to `pyproject.toml` (`[tool.coverage.report] fail_under`),
+  so `pytest --cov` enforces it locally too.
+- Coverage now measures the code the worker processes run (`concurrency = ["multiprocessing"]`; the tests let
+  idle workers exit normally so they save it). `workers.py` was reported at 70% while the tests ran nearly all
+  of it; it is at 100%, and the total at 96%. New tests for `_restore_n_jobs` and for a save folder that can't
+  be created.
+- Tests for code that had none: the end-of-run sound (`Sound.wav_bytes()`, `play_sound`, playing once at exit),
+  `SavedModel` given numpy rows (also on a mixed table) and its `__str__`, pickling / comparing a `Metric`,
+  `score_holdout()` on a classifier (probabilities), the regression report's additional metrics,
+  `ColumnSchema.describe()` and `encode()` with a missing column.
+
 ### Changed
 - Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/utils/runs.py` and its row-splitting
   helpers to `fitfleet/splitting.py` (`BaseML` still has every method); duplicated helpers merged (the proba
@@ -25,6 +43,8 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 - Iterating over `Features` / `Target` row by row (it showed a progress bar), and `Features.min()`, `max()`,
   `mean()`, `std()`, `median()`: use `features.data` / `target.data`, which are numpy arrays.
 - `fitfleet.visualization.background.ReportWorker` and `TrainData.fit()`, which nothing used.
+- `KFoldsTrainData.repeat_index` (a k-fold task running one repeat only), the worker code for it and
+  `BaseResults.join_repeats()`: the run splits a configuration's folds with `fold_range`, which never set it.
 - Workers no longer build their own `KFold` when a k-fold task comes without precomputed folds; the run always
   computes the folds once and passes them, with the validation type.
 

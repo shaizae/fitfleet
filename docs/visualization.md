@@ -50,41 +50,41 @@ exact measurement added to the workers), and (c) it answers a question the leade
 
 | Visualization | What it communicates / when to use it | Data needed | Insight | Limitations | In fitfleet? |
 |---|---|---|---|---|---|
-| **Confusion matrix: counts + row-normalized** [1][2] | Which classes are confused with which. Normalizing each row turns the diagonal into per-class recall. | `y_true`, `y_pred` | Systematic confusions and errors on minority classes, which accuracy hides | Hard to read past ~20 classes. Counts depend on class sizes, which is why the normalized view is shown too. | Yes, best configuration of each model |
-| **Per-class precision / recall / F1** [1] | Per-class version of the weighted averages the leaderboard reports | `y_true`, `y_pred` | Shows a model that is good on average but fails one class | Small classes give noisy values (the support is printed) | Yes, best model |
+| **Confusion matrix: counts + row-normalized** \[1\]\[2\] | Which classes are confused with which. Normalizing each row turns the diagonal into per-class recall. | `y_true`, `y_pred` | Systematic confusions and errors on minority classes, which accuracy hides | Hard to read past ~20 classes. Counts depend on class sizes, which is why the normalized view is shown too. | Yes, best configuration of each model |
+| **Per-class precision / recall / F1** \[1\] | Per-class version of the weighted averages the leaderboard reports | `y_true`, `y_pred` | Shows a model that is good on average but fails one class | Small classes give noisy values (the support is printed) | Yes, best model |
 | **Per-class F1 across models (heatmap)** | Which model is best *for each class* | `y_true`, `y_pred` per model | Complementary models, and classes that every model finds hard | Same noise caveat | Yes, when there are ≥ 2 models |
-| **Metric comparison across models** [1] | Accuracy, precision, recall and F1 of each model's best configuration, with the majority-class baseline for accuracy | metrics | Whether a model beats the trivial baseline at all | Weighted averages hide per-class behaviour, so the per-class plots complement it | Yes |
-| **ROC curve, one curve per model** [2][7] | Threshold-free ranking quality (TPR vs FPR). Multiclass uses the micro-average over one-vs-rest. | `proba` | AUC comparison that does not depend on the decision threshold | Optimistic under heavy class imbalance [6] | Yes (already existed, now isolated) |
-| **ROC per class (multiclass)** [2] | One-vs-rest curve per class, plus micro- and macro-average | `proba` of the best model | Which class is hard to separate | One-vs-rest ignores which class it is confused with | Yes, multiclass only |
-| **Precision–recall curve** [3][6][8] | Precision vs recall, with average precision (AP). The baseline is the class prevalence. | `proba` | More informative than ROC when positives are rare [6] | No single "chance" diagonal. Multiclass uses the micro-average. | Yes |
-| **Calibration (reliability) diagram** [4][9] | Whether predicted probabilities match the observed frequencies. Shown with the Brier score and a histogram of predicted probabilities. | `proba`, binary | Decides whether the probabilities can be used as risks or thresholds | Needs enough rows per bin. Multiclass calibration is not standard. | Yes, binary only |
+| **Metric comparison across models** \[1\] | Accuracy, precision, recall and F1 of each model's best configuration, with the majority-class baseline for accuracy | metrics | Whether a model beats the trivial baseline at all | Weighted averages hide per-class behaviour, so the per-class plots complement it | Yes |
+| **ROC curve, one curve per model** \[2\]\[7\] | Threshold-free ranking quality (TPR vs FPR). Multiclass uses the micro-average over one-vs-rest. | `proba` | AUC comparison that does not depend on the decision threshold | Optimistic under heavy class imbalance \[6\] | Yes (already existed, now isolated) |
+| **ROC per class (multiclass)** \[2\] | One-vs-rest curve per class, plus micro- and macro-average | `proba` of the best model | Which class is hard to separate | One-vs-rest ignores which class it is confused with | Yes, multiclass only |
+| **Precision–recall curve** \[3\]\[6\]\[8\] | Precision vs recall, with average precision (AP). The baseline is the class prevalence. | `proba` | More informative than ROC when positives are rare \[6\] | No single "chance" diagonal. Multiclass uses the micro-average. | Yes |
+| **Calibration (reliability) diagram** \[4\]\[9\] | Whether predicted probabilities match the observed frequencies. Shown with the Brier score and a histogram of predicted probabilities. | `proba`, binary | Decides whether the probabilities can be used as risks or thresholds | Needs enough rows per bin. Multiclass calibration is not standard. | Yes, binary only |
 | **Class distribution** | Rows per class in the evaluated rows | `y_true` | Imbalance, and context for accuracy and for the baseline | none | Yes |
-| Feature importance | Model-intrinsic `feature_importances_` or `abs(coef_)` | **fitted** model | Which inputs the model relies on | Impurity importance is biased toward high-cardinality features [10]. `coef_` is only comparable on standardized inputs. Not causal. | Yes, but only for **refitted** models (results from a run hold unfitted models). For permutation importance use `FeatureResearch`. |
-| Learning curve [5] | Score vs training-set size | **Re-training** at several sizes | Whether more data would help | Costs extra fits | **No.** It would need new experiments, not collected results. Use `sklearn.model_selection.learning_curve` separately. |
-| Validation curve [5] | Score vs one hyper-parameter | The grid results | Under- or over-fitting along one parameter | — | Yes, as *hyper-parameter sensitivity* below (same plot, built from the grid already trained) |
+| Feature importance | Model-intrinsic `feature_importances_` or `abs(coef_)` | **fitted** model | Which inputs the model relies on | Impurity importance is biased toward high-cardinality features \[10\]. `coef_` is only comparable on standardized inputs. Not causal. | Yes, but only for **refitted** models (results from a run hold unfitted models). For permutation importance use `FeatureResearch`. |
+| Learning curve \[5\] | Score vs training-set size | **Re-training** at several sizes | Whether more data would help | Costs extra fits | **No.** It would need new experiments, not collected results. Use `sklearn.model_selection.learning_curve` separately. |
+| Validation curve \[5\] | Score vs one hyper-parameter | The grid results | Under- or over-fitting along one parameter | — | Yes, as *hyper-parameter sensitivity* below (same plot, built from the grid already trained) |
 
 ### 2.2 Regression
 
 | Visualization | What it communicates / when | Data | Insight | Limitations | In fitfleet? |
 |---|---|---|---|---|---|
-| **Actual vs predicted** (small multiples, equal aspect, identity line) [11][12] | Overall fit. Systematic bias appears as a tilt away from y = x. | `y_true`, `y_pred` | Shrinkage toward the mean, poorly predicted ranges | Overplotting with many rows (alpha and a cap on the point count) | Yes, one panel per model |
-| **Residuals vs predicted** [11][13] | The residual structure the identity plot hides | same | Heteroscedasticity, non-linearity, outliers | A binned median line is used instead of LOWESS to avoid a new dependency | Yes, best model |
-| **Residual distribution + normal Q–Q** [13][14] | The shape of the errors | residuals | Skew, heavy tails, whether intervals that assume normality are valid | Normality is a diagnostic, not a requirement of the models | Yes, best model (Q–Q needs SciPy, skipped if it is missing) |
+| **Actual vs predicted** (small multiples, equal aspect, identity line) \[11\]\[12\] | Overall fit. Systematic bias appears as a tilt away from y = x. | `y_true`, `y_pred` | Shrinkage toward the mean, poorly predicted ranges | Overplotting with many rows (alpha and a cap on the point count) | Yes, one panel per model |
+| **Residuals vs predicted** \[11\]\[13\] | The residual structure the identity plot hides | same | Heteroscedasticity, non-linearity, outliers | A binned median line is used instead of LOWESS to avoid a new dependency | Yes, best model |
+| **Residual distribution + normal Q–Q** \[13\]\[14\] | The shape of the errors | residuals | Skew, heavy tails, whether intervals that assume normality are valid | Normality is a diagnostic, not a requirement of the models | Yes, best model (Q–Q needs SciPy, skipped if it is missing) |
 | **Absolute error by actual-value range** | Errors in each decile of the target | same | Whether the model fails in the tails | Bins are quantiles of the evaluated rows | Yes, best model |
-| **Error distribution across models** (box plot of the absolute error) [15] | The spread of the errors, beyond their mean | per-model residuals | Two models with equal MAE can have very different tails | — | Yes |
+| **Error distribution across models** (box plot of the absolute error) \[15\] | The spread of the errors, beyond their mean | per-model residuals | Two models with equal MAE can have very different tails | — | Yes |
 | **MAE / RMSE / R² comparison** | Headline metrics side by side. **Separate panels** because the scales differ (no dual axis). | metrics | Ranking under each metric | MSE is RMSE², so it appears only in the tables | Yes |
-| Residuals vs features | Residual structure by input | **feature values of the test rows** | Missing interactions | Not available: `evaluate()` drops `features_test`, and the pooled k-fold order does not map back to rows | **No.** Would need a result-structure change. Documented instead. |
+| Residuals vs features | Residual structure by input | **feature values of the test rows** | Missing interactions | Not available: a result keeps no feature values of its test rows, and the pooled k-fold order does not map back to rows | **No.** Would need a result-structure change. Documented instead. |
 | Learning curve / feature importance | as in 2.1 | | | | as in 2.1 |
 
 ### 2.3 Model comparison and optimization (every task)
 
 | Visualization | What / when | Data | Insight | Limitations | In fitfleet? |
 |---|---|---|---|---|---|
-| **Model ranking** (best score as a dot, range of all configurations as a line) [16] | Which model family wins, and how sensitive it is to its settings | leaderboard | A model that wins only with one lucky setting | The best of many tries is optimistically biased (selection bias) [16] | Yes |
-| **Score distribution across configurations** (box plot + every configuration as a point) [15][17] | The spread of each model's configurations | leaderboard | Robustness to hyper-parameters and feature subsets | Box plots hide multimodality, which is why every point is drawn too | Yes, when a model has ≥ 2 configurations |
-| **Per-fold scores of each model's best configuration** (box plot + **paired lines**) [16][18] | Variance across folds. Every model in a run is scored on **identical folds**, so fold *i* is connected across models (paired design, as in scikit-learn's grid-search statistics example [18]). | per-fold scores (new: `fold_sizes`) | Whether the gap between two models is larger than the fold-to-fold noise | k scores are few. Folds are not independent, so no p-values are claimed [16][18]. | Yes, k-fold only (one train/test split has no distribution, and leave-one-out folds are single rows) |
-| **Hyper-parameter sensitivity** (validation curve from the grid) [5][19] | Best and mean score at each value of one hyper-parameter, per model | leaderboard + grid | Flat = insensitive. A peak at the edge of the grid = extend the grid. | Marginal view that ignores interactions | Yes, one plot per swept parameter |
-| **Two-parameter heatmap** [19] | Interaction between the two most-swept parameters (best score in each cell) | leaderboard + grid | Ridges and interactions | Only two dimensions at a time | Yes, per model with ≥ 2 swept parameters |
+| **Model ranking** (best score as a dot, range of all configurations as a line) \[16\] | Which model family wins, and how sensitive it is to its settings | leaderboard | A model that wins only with one lucky setting | The best of many tries is optimistically biased (selection bias) \[16\] | Yes |
+| **Score distribution across configurations** (box plot + every configuration as a point) \[15\]\[17\] | The spread of each model's configurations | leaderboard | Robustness to hyper-parameters and feature subsets | Box plots hide multimodality, which is why every point is drawn too | Yes, when a model has ≥ 2 configurations |
+| **Per-fold scores of each model's best configuration** (box plot + **paired lines**) \[16\]\[18\] | Variance across folds. Every model in a run is scored on **identical folds**, so fold *i* is connected across models (paired design, as in scikit-learn's grid-search statistics example \[18\]). | per-fold scores (new: `fold_sizes`) | Whether the gap between two models is larger than the fold-to-fold noise | k scores are few. Folds are not independent, so no p-values are claimed \[16\]\[18\]. | Yes, k-fold only (one train/test split has no distribution, and leave-one-out folds are single rows) |
+| **Hyper-parameter sensitivity** (validation curve from the grid) \[5\]\[19\] | Best and mean score at each value of one hyper-parameter, per model | leaderboard + grid | Flat = insensitive. A peak at the edge of the grid = extend the grid. | Marginal view that ignores interactions | Yes, one plot per swept parameter |
+| **Two-parameter heatmap** \[19\] | Interaction between the two most-swept parameters (best score in each cell) | leaderboard + grid | Ridges and interactions | Only two dimensions at a time | Yes, per model with ≥ 2 swept parameters |
 | **Score vs number of features** | Feature-selection trade-off (brute force, k-best, forward/backward) | leaderboard (`n_features`) | Where adding features stops helping | — | Yes, when more than one subset size was tried |
 | **Runtime per configuration** | Training cost per model | new: `fit_time` | Cost of each model family | Wall time on one worker core, all folds, fit + predict. Varies with machine load. | Yes |
 | **Score vs computational cost** (with the Pareto front) | Accuracy–cost trade-off | `fit_time` + score | Cheaper configurations that are almost as good | Same caveat on timing | Yes |
@@ -92,7 +92,7 @@ exact measurement added to the workers), and (c) it answers a question the leade
 
 ### 2.4 Clustering
 
-Elbow, silhouette [20], cluster sizes and PCA projections are the standard tools. **fitfleet has no
+Elbow, silhouette \[20\], cluster sizes and PCA projections are the standard tools. **fitfleet has no
 clustering task**: no unlabeled runs, no clustering metrics, no cluster results. Adding one would need
 a new task type, which is a change to the architecture. Per the requirements, no clustering plots are
 added. The registry below makes adding them a local change once a clustering task exists.
@@ -100,15 +100,15 @@ Any future PCA view must be labeled as a projection, not the original feature sp
 
 ### 2.5 Presentation practices applied to every plot
 
-* Show the distribution, not only a bar of means: every point is drawn over box plots [15][17].
+* Show the distribution, not only a bar of means: every point is drawn over box plots \[15\]\[17\].
 * No dual axes. Different scales go into separate panels (small multiples).
-* Each model keeps one color in every plot of a report. The colors are a fixed, colorblind-validated categorical order [21].
+* Each model keeps one color in every plot of a report. The colors are a fixed, colorblind-validated categorical order \[21\].
   Heatmaps use a single-hue sequential scale. Every chart has a title, axis labels with units, and a legend.
-* A selected best configuration is optimistically biased, and the report says so [16].
+* A selected best configuration is optimistically biased, and the report says so \[16\].
 * Chance or trivial baselines are drawn where they exist: the ROC diagonal, the PR prevalence,
   the majority-class accuracy.
 * Non-interactive rendering: `matplotlib.figure.Figure` objects drawn by Agg, without `pyplot`. This is
-  matplotlib's recommendation for servers and threads [22][23]. No global figure registry, no GUI backend.
+  matplotlib's recommendation for servers and threads \[22\]\[23\]. No global figure registry, no GUI backend.
 
 ### References
 

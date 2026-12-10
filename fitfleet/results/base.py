@@ -196,12 +196,6 @@ class BaseResults(ABC):
         return f"{n} rows in {len(sizes)} folds ({each} rows each){weighted}"
 
     @classmethod
-    def join_repeats(cls, parts: list[BaseResults]) -> BaseResults:
-        """One result from the repeats of one k-fold configuration, each trained by its own task, in
-        repeat order: the same result one task running every repeat would return."""
-        return cls.join_parts(parts, repeats=len(parts))
-
-    @classmethod
     def join_parts(cls, parts: list[BaseResults], repeats: int) -> BaseResults:
         """One result from the parts of one k-fold configuration, each trained by its own task on
         some of its folds, in fold order (repeat 1's folds first): the same result one task running

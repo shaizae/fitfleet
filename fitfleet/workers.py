@@ -202,9 +202,6 @@ def _every_fold_split(train_data: KFoldsTrainData):
             yield order[train_start:train_stop], order[test_start:test_stop]
         return
     # k_folds(repeats=): one row of fold ids per repeat; the folds of repeat 1 come first
-    if folds.ndim == 2 and train_data.repeat_index is not None:  # this task runs one repeat only
-        folds = folds[train_data.repeat_index]
-        order = None if order is None else order[train_data.repeat_index]
     if folds.ndim == 1:
         folds, order = folds[np.newaxis], None if order is None else order[np.newaxis]
     for k, ids in enumerate(folds):
@@ -252,10 +249,8 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     result.fold_sizes = np.array([len(t) for t in truths], dtype=np.int64)
     if train_data.fold_range is not None:  # some folds of a configuration: BaseML joins its parts
         result.fold_start = train_data.fold_range[0]
-    elif train_data.repeat_index is None:
+    else:
         result.repeats = train_data.repeats  # fold_sizes lists every repeat's folds, repeat 1 first
-    else:  # one repeat of several: BaseML joins the repeats of this configuration
-        result.repeat_index = train_data.repeat_index
     if train_data.time_splits is not None:  # walk-forward: training grows split by split
         result.train_sizes = np.array(train_sizes, dtype=np.int64)
 

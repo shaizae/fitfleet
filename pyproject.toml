@@ -38,11 +38,14 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/shaizae/fitfleet"
+Documentation = "https://shaizae.github.io/fitfleet/"
 Issues = "https://github.com/shaizae/fitfleet/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=5", "psutil>=6"]
 postgres = ["psycopg[binary]>=3.1"]
+# the documentation site (mkdocs.yml): mkdocs serve / mkdocs build --strict
+docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 
 [tool.setuptools.dynamic]
 version = { attr = "fitfleet.__version__" }
@@ -52,3 +55,15 @@ include = ["fitfleet*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["fitfleet"]
+# Measure the worker processes too: each writes its own data file, which pytest-cov combines. A worker saves
+# only when it exits normally, so the tests close idle pools gracefully (tests/conftest.py).
+concurrency = ["multiprocessing", "thread"]
+parallel = true
+
+[tool.coverage.report]
+# The minimum CI enforces (`pytest --cov`), and anyone running it locally. The margin allows for code that
+# runs only on some OSes.
+fail_under = 90

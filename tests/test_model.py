@@ -88,3 +88,48 @@ def test_load_accepts_a_bare_estimator(tmp_path):
     model = fitfleet.load(tmp_path / "old.joblib")
     assert model.task == "regression"
     np.testing.assert_allclose(model.predict(np.array([[2.0]])), [2.0])
+
+
+def test_predict_takes_a_numpy_array_and_a_single_row(best_classifier, iris_named):
+    X, _ = iris_named
+    model = best_classifier.to_model()
+    rows = X.to_numpy()
+    np.testing.assert_array_equal(model.predict(rows), model.predict(X))
+    assert list(model.predict(rows[0])) == [model.predict(X).tolist()[0]]  # one 1-D row
+    with pytest.raises(ValueError, match="expected 4 columns"):
+        model.predict(rows[:, :3])
+    assert model.predict_proba(rows[:2]).index.tolist() == [0, 1]  # an array has no index to keep
+
+
+def test_str_names_the_model_task_validation_and_metrics(best_classifier):
+    text = str(best_classifier.to_model())
+    assert text.startswith(f"{best_classifier.to_model().name} (classification, ")
+    assert "accuracy=" in text
+
+
+def test_predict_proba_of_a_model_without_it_says_so(regression_data):
+    X, y = regression_data
+    with Regression() as run:
+        run.set(X, y, [LinearRegression()])
+        run.k_folds(3)
+        result, = run.filter_by()
+    with pytest.raises(AttributeError, match="has no predict_proba"):
+        result.to_model().predict_proba(X)
+
+
+def test_mixed_table_model_takes_numpy_rows():
+    """A model trained on a mixed table encodes array rows with its schema, like DataFrame rows."""
+    import pandas as pd
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"size": rng.normal(size=120), "color": rng.choice(["red", "green", "blue"], 120)})
+    y = (X["size"] > 0).astype(int)
+    with Classification() as run:
+        run.set(X, y, [LogisticRegression()])
+        run.k_folds(3)
+        result, = run.filter_by()
+    model = result.to_model()
+    rows = X.to_numpy(dtype=object)
+    np.testing.assert_array_equal(model.predict(rows), model.predict(X))
+    assert len(model.predict(rows[0])) == 1
+    with pytest.raises(ValueError, match="expected 2 columns"):
+        model.predict(rows[:, :1])

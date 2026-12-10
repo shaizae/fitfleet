@@ -40,6 +40,15 @@ def test_schema_detects_kinds_categories_and_missing():
     assert s.missing == ["plan", "income"]
     assert not s.simple
     assert s.categorical_index == [0, 1] and s.numeric_index == [2, 3]
+    # what example.py prints: columns per kind, and how many have gaps
+    assert s.describe() == {"numeric": 1, "boolean": 1, "categorical": 2, "with_missing_values": 2}
+    assert ColumnSchema.infer(X[["income"]].fillna(0)).describe() == {"numeric": 1}
+
+
+def test_schema_encode_names_the_missing_columns():
+    X, _ = mixed()
+    with pytest.raises(KeyError, match=r"missing from the data: \['card'\]"):
+        ColumnSchema.infer(X).encode(X.drop(columns="card"))
 
 
 def test_schema_encodes_codes_missing_and_unknown():
