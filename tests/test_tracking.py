@@ -20,6 +20,7 @@ from fitfleet.utils import FilteringCriteriaClassification
 from fitfleet.tracking import (ConsoleOutput, ExecutionLog, ExecutionTracker, MemoryOutput, Output, Status,
                               annotate, current_tracker, explain, redact_text, stage, tracked)
 from fitfleet.tracking import core
+from sklearn_compat import logistic_strength
 
 
 class BrokenClassifier(ClassifierMixin, BaseEstimator):
@@ -471,7 +472,7 @@ def test_process_pool_run_records_worker_processes(iris, monkeypatch):
     monkeypatch.setattr(BaseML, "_process_limit", 2)
     with quiet(task_records=True) as t, Classification() as run:
         run.set(X, y, [LogisticRegression(max_iter=300)])
-        run.set_hyper_parameters({"C": [0.1, 1.0, 10.0]})
+        run.set_hyper_parameters(logistic_strength(0.1, 1.0, 10.0))
         run.k_folds(3)
     assert run._execution is t
     batch = next(r for r in t.records() if r.stage_name.startswith("Train batch"))

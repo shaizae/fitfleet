@@ -24,7 +24,7 @@ pytest==9.1.1
 pytest-cov==7.1.0
 python-dateutil==2.9.0.post0
 reportlab==5.0.0
-scikit-learn==1.9.0
+scikit-learn==1.10.0
 scipy==1.18.0
 six==1.17.0
 threadpoolctl==3.6.0

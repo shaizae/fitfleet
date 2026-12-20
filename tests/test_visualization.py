@@ -26,6 +26,7 @@ from fitfleet.visualization import (Rendered, Visualization, VisualizationContex
 from fitfleet.visualization import core
 from fitfleet.visualization.pdf import PdfReport
 from fitfleet.visualization.style import new_figure
+from sklearn_compat import logistic_strength
 
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -105,7 +106,7 @@ def clf_run():
         run.random_state = 0
         run.set(X, y, [DecisionTreeClassifier(random_state=0), LogisticRegression(max_iter=500), LinearSVC()])
         run.features.standard_scaler()
-        run.set_hyper_parameters({"max_depth": [1, 3], "C": [0.1, 1.0], "class_weight": [None, "balanced"]})
+        run.set_hyper_parameters({"max_depth": [1, 3], **logistic_strength(0.1, 1.0), "class_weight": [None, "balanced"]})
         results = run.k_folds(3)
         run.filter_by(FilteringCriteriaClassification.accuracy)
         report = run.experiment_report()

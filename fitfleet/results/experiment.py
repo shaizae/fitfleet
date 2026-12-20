@@ -14,6 +14,7 @@ import pandas as pd
 from sklearn.metrics import auc, roc_curve
 from sklearn.preprocessing import label_binarize
 
+from fitfleet.distributions import values_text
 from fitfleet.metrics import Metric
 from fitfleet.search import rank
 from fitfleet.significance import DEFAULT_ALPHA, compare_to_best
@@ -263,7 +264,7 @@ class ExperimentReport:
         yield "Preprocessing: " + (", ".join(self.preprocessing) if self.preprocessing else "none")
         yield "Hyper-parameters:" + ("" if self.hyper_parameters else " none (model defaults)")
         for name, values in self.hyper_parameters.items():
-            for i, line in enumerate(textwrap.wrap(json.dumps(list(values), default=str), 90)):
+            for i, line in enumerate(textwrap.wrap(values_text(values), 90)):
                 yield f"  {name if i == 0 else '':<20}{line}"
         yield "Models: " + ", ".join(self.summary.index)
 
@@ -371,7 +372,7 @@ class ExperimentReport:
         pdf.bullets(section, self._findings())
 
         section = "Experiment Configuration"
-        grid = [(f"grid: {name}", json.dumps(list(values), default=str))
+        grid = [(f"grid: {name}", values_text(values))
                 for name, values in self.hyper_parameters.items()]
         pdf.key_values(section, [
             ("created", f"{self.created:%Y-%m-%d %H:%M:%S}"),

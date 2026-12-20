@@ -44,6 +44,8 @@ Issues = "https://github.com/shaizae/fitfleet/issues"
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=5", "psutil>=6"]
 postgres = ["psycopg[binary]>=3.1"]
+# search("optuna", ...): Bayesian optimization of the configurations
+optuna = ["optuna>=4.0"]
 # the documentation site (mkdocs.yml): mkdocs serve / mkdocs build --strict
 docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 
@@ -62,6 +64,8 @@ source = ["fitfleet"]
 # only when it exits normally, so the tests close idle pools gracefully (tests/conftest.py).
 concurrency = ["multiprocessing", "thread"]
 parallel = true
+# All data files (one per process while tests run, then the combined one) go in this hidden folder.
+data_file = ".coverage_data/.coverage"
 
 [tool.coverage.report]
 # The minimum CI enforces (`pytest --cov`), and anyone running it locally. The margin allows for code that

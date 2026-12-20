@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,optuna]"
       # the minimum (fail_under) is in pyproject.toml, [tool.coverage.report]
       - run: pytest -q --cov --cov-report=term
       # The README badge reads badges/coverage.json from the `badges` branch through shields.io.
