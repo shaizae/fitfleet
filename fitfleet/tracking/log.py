@@ -2,7 +2,7 @@
 
 Users output the log only through a run's properties (run.execution_log, run.save_pdf_log,
 run.save_html_log, run.save_json_log - see fitfleet.base.BaseML) and ExecutionLog.load(). The
-text, PDF and HTML builders here (_report, _summary_text, _tree, _details, _add_to_pdf, _save_pdf_log,
+text, PDF and HTML builders here (_report, _summary_text, _tree, _add_to_pdf, _save_pdf_log,
 _save_html_log, _save_json_log) are internal to the package.
 """
 from __future__ import annotations
@@ -397,29 +397,6 @@ class ExecutionLog:
         if hasattr(execution, "log"):
             return execution.log()
         raise TypeError(f"expected an ExecutionTracker or ExecutionLog, got {type(execution).__name__}")
-
-    def _details(self, stage: StageRecord | str) -> str:
-        """Everything recorded about one stage (developer view)."""
-        record = self.find(stage) if isinstance(stage, str) else stage
-        if record is None:
-            raise KeyError(f"no stage {stage!r}")
-        lines = [f"{record.stage_name}  [{record.status.value}]",
-                 f"  path         : {self.path(record, include_root=True)}"]
-        for name in StageRecord.FIELDS:
-            if name in ("stage_name", "status", "traceback", "metadata"):
-                continue
-            value = getattr(record, name)
-            if value not in (None, ""):
-                lines.append(f"  {name:<13}: {value}")
-        if record.metadata:
-            lines.append(f"  metadata     : {json.dumps(record.metadata, default=str, indent=2)}")
-        kids = self.children(record)
-        if kids:
-            lines.append("  children     : " + ", ".join(f"{k.stage_name} ({k.status.value})" for k in kids))
-        if record.traceback:
-            lines.append("  traceback:")
-            lines += ["    " + t for t in record.traceback.splitlines()]
-        return "\n".join(lines)
 
     def to_frame(self) -> pd.DataFrame:
         """One row per stage, every field as a column (plus `path`)."""

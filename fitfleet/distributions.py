@@ -53,13 +53,6 @@ class Distribution:
             return int(rng.integers(self.low, self.high + 1))
         return float(rng.uniform(self.low, self.high))
 
-    def to_optuna(self):
-        """The same range as an optuna distribution."""
-        from optuna.distributions import FloatDistribution, IntDistribution
-        if self.integer:
-            return IntDistribution(self.low, self.high, log=self.log)
-        return FloatDistribution(self.low, self.high, log=self.log)
-
     def __str__(self) -> str:
         log = ", log=True" if self.integer and self.log else ""
         return f"{self.name}({self.low}, {self.high}{log})"

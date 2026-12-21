@@ -190,8 +190,6 @@ class TrainData:
 @dataclass(slots=True)
 class KFoldsTrainData(TrainData):
     number_of_folds: int = 0
-    shuffle: bool = True
-    random_state: int = None
     # fold id of every row, computed once in the parent so every task uses the same folds
     folds: SharedMemory = None
     validation: ValidationType = None
@@ -208,13 +206,11 @@ class KFoldsTrainData(TrainData):
     fold_order: SharedMemory = None
 
     @staticmethod
-    def set_from_train_data(train_data: TrainData, number_of_folds: int, shuffle: bool,
-                            random_state: int, folds: SharedMemory = None,
+    def set_from_train_data(train_data: TrainData, number_of_folds: int, folds: SharedMemory = None,
                             validation: ValidationType = None,
                             time_splits: np.ndarray = None, repeats: int = 1,
                             fold_order: SharedMemory = None) -> KFoldsTrainData:
-        return KFoldsTrainData(**dict(train_data), number_of_folds=number_of_folds, shuffle=shuffle,
-                               random_state=random_state, folds=folds, validation=validation,
+        return KFoldsTrainData(**dict(train_data), number_of_folds=number_of_folds, folds=folds, validation=validation,
                                time_splits=time_splits, repeats=repeats, fold_order=fold_order)
 
     def cost(self) -> float:
