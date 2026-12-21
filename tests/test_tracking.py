@@ -381,14 +381,11 @@ def test_filtering(sample_log):
         log.filter(status="maybe")
 
 
-def test_expand_details_and_frame(sample_log):
+def test_expand_and_frame(sample_log):
     log = sample_log
     expanded = log._tree("Train", glyphs=False).splitlines()
     assert [line.split()[0] for line in expanded] == ["Train", "|--", "`--"]
     assert len(log._tree(max_depth=1, glyphs=False).splitlines()) == 3  # root + 2 children, folds folded
-    details = log._details("Fold 2")
-    assert "path         : Pipeline > Train > Fold 2" in details and "Traceback" in details
-    assert "location" in details and "test_tracking.py" in details
     frame = log.to_frame()
     assert len(frame) == 5 and {"status", "path", "duration", "stage_id"} <= set(frame.columns)
 

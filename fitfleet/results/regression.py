@@ -74,9 +74,7 @@ class RegressionResults(BaseResults):
     def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
                  sample_weight: np.ndarray | None = None) -> None:
         """Store the predictions and row weights and compute the (weighted) metrics; `proba` is ignored."""
-        self._target_test = y_true
-        self._pred_test = y_pred
-        self._sample_weight = sample_weight
+        self._store(y_true, y_pred, sample_weight=sample_weight)
         self._r2 = _R2.compute(y_true, y_pred, sample_weight=sample_weight)
         self._mae = _MAE.compute(y_true, y_pred, sample_weight=sample_weight)
         self._mse = _MSE.compute(y_true, y_pred, sample_weight=sample_weight)

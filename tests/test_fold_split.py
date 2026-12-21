@@ -85,6 +85,33 @@ def test_split_folds_with_halving_search(data):
                  _run(Classification, X, y, _models(), False, search="halving"))
 
 
+@pytest.mark.parametrize("task", [Classification, Regression])
+def test_parts_are_scored_once_after_they_are_joined(data, monkeypatch, task):
+    """The workers send back each part's predictions unscored; weights still reach the metrics."""
+    X, y = data
+    task.process_limit(2)
+    parts, original = [], task._run
+
+    def spy(self, func, tasks, desc):
+        results = original(self, func, tasks, desc)
+        parts.extend(results)
+        return results
+
+    monkeypatch.setattr(task, "_run", spy)
+    models = [DecisionTreeClassifier(random_state=0) if task is Classification else DecisionTreeRegressor(random_state=0)]
+    weights, scored = np.linspace(0.5, 2, len(y)), []
+    for split in (True, False):
+        with task() as run:
+            run.random_state, run.split_folds = 0, split
+            run.set(X, y, models, sample_weight=weights)
+            scored.append(run.k_folds(4))
+    unscored = task.results_type(models[0]).metrics
+    assert len(parts) == 4 + 1
+    assert all(p.metrics == pytest.approx(unscored, nan_ok=True) for p in parts[:4])
+    assert all(p._pred_test is not None and p._sample_weight is not None for p in parts[:4])
+    _assert_same(*scored)
+
+
 def test_few_configurations_split_their_folds(data, monkeypatch):
     X, y = data
     Classification.process_limit(2)

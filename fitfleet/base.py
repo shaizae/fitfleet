@@ -29,7 +29,7 @@ from fitfleet.significance import DEFAULT_ALPHA, compare_to_best
 from fitfleet.splitting import SplittingMixin
 from fitfleet.target import Target
 from fitfleet.tracking import TrackedTask, current_stage, stage, tracked
-from fitfleet.workers import init_worker, select_k_best_many
+from fitfleet.workers import init_worker, predict_with_proba, select_k_best_many
 from fitfleet.train_data import TrainData, fit_weighted, full_estimator, weight_key
 from fitfleet.utils import Sound, ValidationType, is_fitted, create_shared_memory, run_block_name, SharedMemory
 from fitfleet.utils.feature_selection import brute_force, fill_missing, select_k_best_columns
@@ -557,7 +557,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         params = dict(candidate.params or {})
         encoding = params.pop(ENCODING_PARAM, None)
         if self.features.mixed:
-            td.schema = self.features.schema
+            td.schema = self.features.schema.for_training()
             td.encoding = encoding or self.categorical_encoding
             td.encoding_searched = encoding is not None
             td.encoder_options = self._encoder_options()
@@ -723,10 +723,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
                 model = clone(_unfitted_model(result.model), safe=False)
                 estimator = self._estimator_for(result, clone(model, safe=False))
                 fit_weighted(estimator, X[train], y[train], None if weights is None else weights[train])
-                pred, proba = estimator.predict(X[test]), None
-                if classes is not None and hasattr(estimator, "predict_proba"):
-                    proba = np.zeros((len(test), len(classes)))
-                    proba[:, np.searchsorted(classes, estimator.classes_)] = estimator.predict_proba(X[test])
+                pred, proba = predict_with_proba(estimator, X[test], classes)
                 out = self.results_type(model)
                 out.evaluate(y[test], pred, proba, None if weights is None else weights[test])
                 out.validation = ValidationType.holdout

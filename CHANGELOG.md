@@ -51,6 +51,12 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
   longer uses `DataFrame.join(rsuffix=...)`, which pandas deprecates.
 
 ### Changed
+- Faster runs, same results: with a text column the tasks no longer carry the fitted text embedding (only a task
+  that saves its model does), and the garbage collector of a worker skips the objects its imports created,
+  which matters for many small models. `KNeighborsClassifier` searches the neighbors of the test rows once
+  instead of twice (for the predictions and again for the probabilities). When `k_folds` splits a
+  configuration's folds over several tasks, the workers no longer score each part: only the joined predictions
+  are scored.
 - Internal clean-up, no change to results: BaseML's run methods moved to `fitfleet/utils/runs.py` and its row-splitting
   helpers to `fitfleet/splitting.py` (`BaseML` still has every method); duplicated helpers merged (the proba
   classes of a result, the rows of each fold, atomic file writes, duration formatting).
@@ -59,6 +65,8 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 - The shared memory error reads "<name> already exists".
 
 ### Removed
+- `Distribution.to_optuna()`, `PdfReport.images_embedded` and the `shuffle` / `random_state` fields of
+  `KFoldsTrainData`, which nothing used.
 - Legacy methods on the results that nothing in fitfleet called: `BaseResults.set_test()`, `predict()`,
   `append_results()` and `features_test`. A result gets its predictions from `evaluate(y_true, y_pred, proba)`.
 - The old matplotlib plots `ClassificationResults.plot_confusion_matrix()` / `plot_roc_curve()` and

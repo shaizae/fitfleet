@@ -132,8 +132,7 @@ class RunsMixin:
                     return self._share_folds(ids, f"folds{next(round_number)}")
                 round_folds, round_order = _once(round_cache, rows, share)
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
-                                                         number_of_folds=n_splits, shuffle=shuffle,
-                                                         random_state=seed, folds=round_folds,
+                                                         number_of_folds=n_splits, folds=round_folds,
                                                          validation=validation, repeats=repeats,
                                                          fold_order=round_order)
                      for i, c in enumerate(candidates)]
@@ -205,6 +204,8 @@ class RunsMixin:
                 return
             for td in tasks:
                 td.save = settings
+                if td.mixed:  # the saved model encodes new rows: it needs the text embeddings too
+                    td.schema = self.features.schema
                 td.save_name = f"{next(number):04d}_{td.name}"
         return mark
 
@@ -290,8 +291,7 @@ class RunsMixin:
                 round_folds, round_order, round_splits = _once(
                     round_cache, rows, lambda: share_folds(np.sort(rows), f"folds{next(round_number)}"))
             tasks = [KFoldsTrainData.set_from_train_data(self._task(c, i, X, y, preprocessing),
-                                                         number_of_folds=n_splits, shuffle=False,
-                                                         random_state=None, folds=round_folds,
+                                                         number_of_folds=n_splits, folds=round_folds,
                                                          validation=ValidationType.time_series_split,
                                                          time_splits=round_splits, fold_order=round_order)
                      for i, c in enumerate(candidates)]

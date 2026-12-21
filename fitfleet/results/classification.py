@@ -114,10 +114,7 @@ class ClassificationResults(BaseResults):
                  sample_weight: np.ndarray | None = None) -> None:
         """Store the predictions, class probabilities `proba` and row weights, compute the (weighted)
         metrics."""
-        self._target_test = y_true
-        self._pred_test = y_pred
-        self._predict_score = proba
-        self._sample_weight = sample_weight
+        self._store(y_true, y_pred, proba, sample_weight)
         self._accuracy = _ACCURACY.compute(y_true, y_pred, sample_weight=sample_weight)
         self._precision, self._recall, self._f1 = _weighted_precision_recall_f1(y_true, y_pred, sample_weight)
         classes = self._proba_classes()  # None when the proba columns can't be matched to classes

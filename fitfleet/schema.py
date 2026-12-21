@@ -27,7 +27,7 @@ target encoding, imputation, scaling) is fitted later, inside each split (see fi
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Iterable
 
@@ -270,6 +270,9 @@ class ColumnSchema:
 
     def width(self, column: int) -> int:
         """How many matrix columns the column takes (text: its SVD components, others: 1)."""
+        starts = self.__dict__.get("_matrix_starts")
+        if starts is not None and len(starts) == len(self.columns) + 1:
+            return starts[column + 1] - starts[column]  # known without the embeddings (see for_training)
         if self.kinds[column] == ColumnKind.text:
             return int(self.text_embeddings[self.columns[column]].steps[-1][1].n_components)
         return 1
@@ -286,6 +289,16 @@ class ColumnSchema:
                 starts.append(starts[-1] + self.width(i))
             self.__dict__["_matrix_starts"] = starts
         return starts
+
+    def for_training(self) -> ColumnSchema:
+        """The schema a training task needs: without the fitted text embeddings (megabytes, sent with
+        every batch of tasks), only their widths. It can't encode() new text rows, so a task that saves
+        its model gets the full schema."""
+        if not self.text_embeddings:
+            return self
+        light = replace(self, text_embeddings={})
+        light.__dict__["_matrix_starts"] = self._starts()
+        return light
 
     @property
     def n_matrix(self) -> int:

@@ -133,7 +133,6 @@ class PdfReport:
         self.created = datetime.datetime.now()
         self._blocks: dict[str, list[tuple[str, Any]]] = {name: [] for name in ORDER}
         self.warnings: list[str] = []
-        self.images_embedded = 0
 
     # ------------------------------------------------------------ content
     def _add(self, section: str, kind: str, payload: Any) -> PdfReport:
@@ -256,7 +255,6 @@ class PdfReport:
         pagesize = landscape(A4) if self.landscape else A4
         doc = SimpleDocTemplate(str(path), pagesize=pagesize, title=self.title, author="fitfleet",
                                 leftMargin=36, rightMargin=36, topMargin=42, bottomMargin=36)
-        self.images_embedded = 0
         story = self._story(doc, viz, identifiers, images)
         doc.build(story, onFirstPage=self._decorate, onLaterPages=self._decorate)
 
@@ -320,7 +318,7 @@ class PdfReport:
             if section.name == APPENDIX[0]:
                 story.extend(self._index(viz, styles, width))
             elif section.name == APPENDIX[1]:
-                story.extend(self._problems(viz, styles, images))
+                story.extend(self._problems(viz, styles))
         return story
 
     def _block(self, kind: str, payload: Any, styles, width: float) -> list:
@@ -387,7 +385,6 @@ class PdfReport:
             left, right = width * 0.64, width * 0.34
             scale = min(left / w_pt, (height * 0.78) / h_pt, 1.0)
             image = Image(io.BytesIO(result.image), width=w_pt * scale, height=h_pt * scale)
-            self.images_embedded += 1
             side = caption + ([Spacer(1, 6), self._kv_table(list(result.metrics.items()), styles, right - 8)]
                               if result.metrics else [])
             layout = Table([[image, side]], colWidths=[left, width - left])
@@ -400,7 +397,6 @@ class PdfReport:
             scale = min(width / w_pt, (height * 0.66) / h_pt, 1.0)
             parts += [Spacer(1, 4), Image(io.BytesIO(result.image), width=w_pt * scale, height=h_pt * scale,
                                           hAlign="CENTER")]
-            self.images_embedded += 1
         elif not images:
             parts.append(Paragraph("<i>Figure omitted: the PDF was rebuilt without figures (see appendix).</i>",
                                    styles["caption"]))
@@ -425,7 +421,7 @@ class PdfReport:
         table.setStyle(self._table_style(header=True))
         return [intro, Spacer(1, 6), table]
 
-    def _problems(self, viz: VisualizationReport, styles, images: bool) -> list:
+    def _problems(self, viz: VisualizationReport, styles) -> list:
         from reportlab.platypus import Paragraph, Preformatted, Spacer
         out = []
         if self.warnings:

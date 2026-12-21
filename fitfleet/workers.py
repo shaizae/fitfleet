@@ -1,10 +1,14 @@
+import gc
+import multiprocessing
 import time
 import warnings
+from contextlib import contextmanager
 from itertools import islice
 
 import numpy as np
 from sklearn.base import clone
 from sklearn.feature_selection import SelectKBest
+from sklearn.neighbors import KNeighborsClassifier
 from threadpoolctl import threadpool_limits
 
 from fitfleet.utils import force_gc, ValidationType, features_unpackage
@@ -14,9 +18,14 @@ def init_worker():
     """Pool initializer: the pool already runs one process per core, so stop
     BLAS/OpenMP inside each worker from starting its own threads on top. sklearn's
     FutureWarnings are silenced here, in the worker processes only: a filter set at import
-    would hide them from the user's whole program."""
+    would hide them from the user's whole program. The objects the imports created live as long as the
+    worker, so the garbage collector is told to skip them: each full collection (see force_gc) would
+    otherwise walk all of them, which can cost more than fitting small models."""
     warnings.filterwarnings("ignore", category=FutureWarning, module="sklearn")
     threadpool_limits(limits=1)
+    if multiprocessing.parent_process() is not None:  # never in the user's own process
+        gc.collect()
+        gc.freeze()
 
 
 def _single_threaded(model):
@@ -42,6 +51,52 @@ def _full_estimator(train_data: TrainData):
     return full_estimator(model, train_data.preprocessing, train_data.features_index, train_data.save.n_columns,
                           train_data.schema if train_data.mixed else None, train_data.encoding,
                           train_data.encoder_options)
+
+
+@contextmanager
+def _one_neighbor_search(estimator):
+    """While open, a KNeighborsClassifier (alone or last in a Pipeline) searches the neighbors once:
+    predict() and predict_proba() each repeat the whole search, which is nearly all of their time.
+    Both still run sklearn's own code on the shared search, so the results are exactly the same (the
+    class of the highest probability is not always: weights="distance" can round a tie differently).
+    Only for calls on the same rows. Other models are left alone."""
+    model = estimator.steps[-1][1] if hasattr(estimator, "steps") else estimator
+    if type(model) is not KNeighborsClassifier:
+        yield
+        return
+    search, probabilities = model.kneighbors, model.predict_proba
+    found = {}
+
+    def kneighbors(X=None, n_neighbors=None, return_distance=True):
+        key = (n_neighbors, return_distance)
+        if key not in found:
+            found[key] = search(X, n_neighbors, return_distance)
+        # copies: a user's weights function may change the distances in place
+        return tuple(a.copy() for a in found[key]) if return_distance else found[key].copy()
+
+    def predict_proba(X):  # brute force with uniform weights: predict() calls it, without kneighbors()
+        if "proba" not in found:
+            found["proba"] = probabilities(X)
+        return found["proba"]
+
+    model.kneighbors, model.predict_proba = kneighbors, predict_proba
+    try:
+        yield
+    finally:
+        del model.kneighbors, model.predict_proba  # back to the class's methods: the model may be saved
+
+
+def predict_with_proba(estimator, x, classes=None):
+    """(predictions, probabilities with one column per class of `classes`) of these rows; the
+    probabilities are None without classes or for a model without predict_proba."""
+    if classes is None or not hasattr(estimator, "predict_proba"):
+        return estimator.predict(x), None
+    with _one_neighbor_search(estimator):
+        pred, found = estimator.predict(x), estimator.predict_proba(x)
+    # the training rows may miss a class: align columns to all classes
+    proba = np.zeros((len(pred), len(classes)))
+    proba[:, np.searchsorted(classes, estimator.classes_)] = found
+    return pred, proba
 
 
 def _fit_predict(train_data: TrainData, train_index, test_index, classes=None, full: bool = False):
@@ -79,14 +134,7 @@ def _fit_predict(train_data: TrainData, train_index, test_index, classes=None, f
 
     y = train_data.target.array
     fit_weighted(estimator, x_train, y[train_index], _weights(train_data, train_index))
-    pred = estimator.predict(x_test)
-
-    proba = None
-    if classes is not None and hasattr(estimator, "predict_proba"):
-        fold_proba = estimator.predict_proba(x_test)
-        # A fold's training rows may miss a class: align columns to all classes.
-        proba = np.zeros((len(test_index), len(classes)))
-        proba[:, np.searchsorted(classes, estimator.classes_)] = fold_proba
+    pred, proba = predict_with_proba(estimator, x_test, classes)
     return pred, proba, estimator
 
 
@@ -224,7 +272,8 @@ def _k_fold_splits(folds: np.ndarray, number_of_folds: int, order: np.ndarray | 
 @force_gc
 def train_k_folds_mc(train_data: KFoldsTrainData):
     """Each fold's own model predicts that fold's test rows; the out-of-fold
-    predictions are concatenated once and scored together."""
+    predictions are concatenated once and scored together (by join_parts() when the task has
+    only some of the folds)."""
     classes = _classes(train_data)
     y = train_data.target.array
     preds, truths, probas, train_sizes, weights = [], [], [], [], []
@@ -240,14 +289,16 @@ def train_k_folds_mc(train_data: KFoldsTrainData):
     fit_time = time.perf_counter() - start
 
     result = train_data.results_type(clone(train_data.model, safe=False))
-    result.evaluate(np.concatenate(truths), np.concatenate(preds),
-                    np.concatenate(probas) if probas else None,
-                    None if train_data.weights is None else np.concatenate(weights))
+    # some folds of a configuration: BaseML joins its parts and scores them together, so don't score them here
+    keep = result.evaluate if train_data.fold_range is None else result._store
+    keep(np.concatenate(truths), np.concatenate(preds),
+         np.concatenate(probas) if probas else None,
+         None if train_data.weights is None else np.concatenate(weights))
     # Measurements for the report: folds are concatenated in order, so fold k is the
     # k-th block of fold_sizes[k] rows of the pooled predictions.
     result.fit_time = fit_time
     result.fold_sizes = np.array([len(t) for t in truths], dtype=np.int64)
-    if train_data.fold_range is not None:  # some folds of a configuration: BaseML joins its parts
+    if train_data.fold_range is not None:
         result.fold_start = train_data.fold_range[0]
     else:
         result.repeats = train_data.repeats  # fold_sizes lists every repeat's folds, repeat 1 first

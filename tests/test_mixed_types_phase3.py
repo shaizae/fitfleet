@@ -12,6 +12,7 @@ from fitfleet.classification import Classification
 from fitfleet.encoding import build_encoder
 from fitfleet.feature_research import FeatureResearch
 from fitfleet.model import load
+from fitfleet.train_data import SaveSettings
 from fitfleet.schema import ColumnKind, ColumnSchema, looks_like_text
 from fitfleet.utils import FilteringCriteriaClassification
 from sklearn_compat import logistic_strength
@@ -206,6 +207,41 @@ def test_schema_pickled_before_the_cache_still_works():
     state = pickle.loads(pickle.dumps(schema))
     state.__dict__.pop("_matrix_starts", None)  # what an older saved model holds
     np.testing.assert_array_equal(state.encode(X), expected)
+
+
+def test_training_tasks_do_not_carry_the_text_embedding(monkeypatch):
+    """Workers need only the widths of text columns; the fitted TF-IDF + SVD is megabytes per batch of tasks."""
+    X, y = reviews()
+    full = ColumnSchema.infer(X)
+    light = full.for_training()
+    assert light.text_embeddings == {} and full.text_embeddings  # the original keeps its embedding
+    assert [light.width(i) for i in range(3)] == [full.width(i) for i in range(3)]
+    assert light.matrix_index() == full.matrix_index() and light.matrix_names() == full.matrix_names()
+    no_text = ColumnSchema.infer(X[["store", "price"]])
+    assert no_text.for_training() is no_text
+
+    sent = []
+    run_tasks = Classification._run
+    monkeypatch.setattr(Classification, "_run", lambda self, func, tasks, desc: (
+        sent.extend(tasks), run_tasks(self, func, tasks, desc))[1])
+    with Classification() as cls:
+        cls.set(X, y, [LogisticRegression(max_iter=1000)])
+        result, = cls.k_folds(3)
+        assert sent and all(td.schema.text_embeddings == {} for td in sent)
+        assert result.schema.text_embeddings  # the result can still encode new rows
+
+
+@pytest.mark.parametrize("method", ["k_folds", "train_test_split", "time_series_split"])
+def test_a_model_saved_while_training_can_read_new_text(tmp_path, method):
+    X, y = reviews()
+    with Classification() as cls:
+        cls.random_state = 0
+        cls.set(X, y, [LogisticRegression(max_iter=1000)])
+        result, = getattr(cls, method)(save=SaveSettings(tmp_path, report_format=None))
+    assert result.save_errors == []
+    new = pd.DataFrame({"review": ["excellent quality love it", "broke after a day, awful"],
+                        "store": ["web", "shop"], "price": [20.0, 15.0]})
+    assert list(load(result.saved_files[0]).predict(new)) == ["positive", "negative"]
 
 
 def test_text_detection_on_a_large_column_reads_a_sample():

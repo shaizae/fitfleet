@@ -199,7 +199,7 @@ class BaseResults(ABC):
     def join_parts(cls, parts: list[BaseResults], repeats: int) -> BaseResults:
         """One result from the parts of one k-fold configuration, each trained by its own task on
         some of its folds, in fold order (repeat 1's folds first): the same result one task running
-        every fold would return. `repeats`: how many repeats the folds make up."""
+        every fold would return. The parts hold predictions only; the metrics are computed here. `repeats`: how many repeats the folds make up."""
         first = parts[0]
         out = type(first)(first.model)
 
@@ -375,6 +375,16 @@ class BaseResults(ABC):
 
     def _report_details(self, pdf) -> None:
         """Hook: add task-specific text to the per-model PDF."""
+
+    def _store(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
+               sample_weight: np.ndarray | None = None) -> None:
+        """Store out-of-sample predictions without computing any metric: enough for a part of a
+        configuration's folds, since join_parts() scores the joined predictions."""
+        self._target_test = y_true
+        self._pred_test = y_pred
+        self._sample_weight = sample_weight
+        if getattr(self, "is_classification", False):
+            self._predict_score = proba
 
     @abstractmethod
     def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray, proba: np.ndarray | None = None,
