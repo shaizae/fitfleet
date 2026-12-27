@@ -3,7 +3,7 @@
 [![tests](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml)
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/shaizae/fitfleet/badges/coverage.json)](https://github.com/shaizae/fitfleet/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/fitfleet)](https://pypi.org/project/fitfleet/)
-[![docs](https://img.shields.io/badge/docs-site-blue)](https://shaizae.github.io/fitfleet/)
+[![docs](https://github.com/shaizae/fitfleet/actions/workflows/docs.yml/badge.svg?branch=master)](https://shaizae.github.io/fitfleet/)
 
 <!-- --8<-- [start:intro] -->
 A scikit-learn package for running many tests in multiprocessing with minimal garbage creation:
