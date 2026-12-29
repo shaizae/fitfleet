@@ -35,7 +35,7 @@ def test_multiple_models_regression(regression_class):
 def test_regression_feature_selection_with_f_regression(regression_class):
     from sklearn.feature_selection import f_regression
     regression_class.feature_selection(f_regression, [2, 3])
-    assert [len(i) for i in regression_class._features_index] == [2, 3]
+    assert [len(i) for i in regression_class.features.features_index] == [2, 3]
 
 
 def test_leave_one_out_regression(regression_data):

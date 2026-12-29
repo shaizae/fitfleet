@@ -490,6 +490,7 @@ def test_worker_failure_names_the_configuration_process_and_location(iris, monke
     monkeypatch.setattr(BaseML, "_process_limit", 2)
     with pytest.raises(ValueError, match="invalid feature values"):
         with quiet() as t, Classification() as run:
+            run.on_error = "raise"
             run.set(X, y, [LogisticRegression(max_iter=300), BrokenClassifier()])
             run.k_folds(3)
     (cause,) = t.log().root_causes()

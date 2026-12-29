@@ -6,7 +6,15 @@ version is 0.x, a minor release may contain breaking changes, and they are liste
 
 ## Unreleased
 
+### Changed
+- A configuration that raises while training no longer stops the run and loses the other results. It is left
+  out, with a warning, and listed in the new `run.failed_configurations`; the execution log holds the traceback
+  of the first 20 of each batch. The run still raises the first error when every configuration failed, and the worker pool
+  stays open. `run.on_error = "raise"` brings back stopping at the first error. Optuna is told the trial failed.
+
 ### Added
+- `set()` takes a 2-D NumPy array (columns `x0`, `x1`, ...); it raised `AttributeError` before. Other types raise a
+  clear `TypeError`.
 - `search("optuna", n_iter=..., batch=..., pruner=..., sampler=...)`: Bayesian optimization with Optuna
   (`pip install "fitfleet[optuna]"`). Optuna's TPE proposes a batch of configurations (default: one per worker
   process), the process pool trains them, and their scores guide the next batch; it chooses the model, the

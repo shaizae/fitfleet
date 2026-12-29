@@ -135,7 +135,7 @@ def _run_batches(optuna, study, evaluate: Evaluate, space: CandidateSpace, label
         if outcome == "pruned":
             study.tell(trial, state=State.PRUNED)
         elif outcome == "failed":
-            study.tell(trial, state=State.FAIL)  # the metric can't be computed for this configuration
+            study.tell(trial, state=State.FAIL)  # it failed to train, or has no value of the metric
         else:
             study.tell(trial, outcome)
 
@@ -164,12 +164,15 @@ def _run_batches(optuna, study, evaluate: Evaluate, space: CandidateSpace, label
             survivors = []
             for j, i in enumerate(alive):
                 result = by_id.get(j)
-                value = score(result, criteria) if result is not None else -math.inf
+                if result is None:  # it failed to train: no later rung, and the sampler learns nothing from it
+                    known[keys[i]] = "failed"
+                    tell(trials[i], "failed")
+                    continue
+                value = score(result, criteria)
                 if last:
                     known[keys[i]] = value if math.isfinite(value) else "failed"
                     tell(trials[i], known[keys[i]])
-                    if result is not None:
-                        results.append(result)
+                    results.append(result)
                     continue
                 trials[i].report(value, rows)
                 if trials[i].should_prune():

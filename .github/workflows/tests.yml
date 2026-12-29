@@ -10,6 +10,10 @@ jobs:
       matrix:
         os: [ ubuntu-latest, windows-latest, macos-latest ]
         python-version: [ "3.11", "3.13" ]
+        # GitHub often has no free macOS machine and cancels the job, so macOS runs on fewer versions.
+        exclude:
+          - os: macos-latest
+            python-version: "3.13"
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write  # only used by the badge step, which runs on master

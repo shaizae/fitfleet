@@ -85,7 +85,7 @@ def test_text_is_one_column_for_feature_search_and_saved_models(tmp_path):
         cls.random_state = 0
         cls.set(X, y, [LogisticRegression(max_iter=1000)])
         cls.brute_force_features()
-        assert len(cls._features_index) == 2 ** 3 - 1
+        assert len(cls.features.features_index) == 2 ** 3 - 1
         results = cls.k_folds(3)
         best = max(results, key=lambda r: (r.accuracy, -len(r.features_index)))
         assert 0 in best.features_index  # the review
@@ -103,12 +103,12 @@ def test_feature_selection_scores_text_as_one_column():
         cls.random_state = 0
         cls.set(X[["review", "price"]], y, [LogisticRegression(max_iter=1000)])
         cls.feature_selection(f_classif, [1, 2])
-        assert [list(i) for i in cls._features_index] == [[0], [0, 1]]
+        assert [list(i) for i in cls.features.features_index] == [[0], [0, 1]]
     with Classification() as cls:
         cls.random_state = 0
         cls.set(X, y, [LogisticRegression(max_iter=1000)])
         cls.feature_selection(mutual_info_classif, [1])
-        assert [list(i) for i in cls._features_index] == [[0]]
+        assert [list(i) for i in cls.features.features_index] == [[0]]
 
 
 def test_text_columns_are_not_dropped_as_ids():

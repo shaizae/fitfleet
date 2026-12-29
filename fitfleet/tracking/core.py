@@ -744,7 +744,7 @@ class ExecutionTracker:
     def task_failed(self, exc: BaseException, parent: str | None = None) -> None:
         """Record the pool task an exception came from (its fitfleet_task context) as a FAILED child stage.
 
-        The exception is only annotated, never caught: the caller re-raises it."""
+        The exception is only annotated: the caller re-raises it, or goes on without that task."""
         task = getattr(exc, "fitfleet_task", None)
         if not isinstance(task, dict) or getattr(exc, "__fitfleet_origin__", None):
             return

@@ -48,7 +48,7 @@ def test_feature_selection_keeps_the_k_best_features(classifier):
     models = len(classifier._train_data)
     classifier.feature_selection(algorithm=chi2, number_of_features=[1, 2])
     assert len(classifier._train_data) == models
-    one, two = sorted(classifier._features_index, key=len)
+    one, two = sorted(classifier.features.features_index, key=len)
     # iris: the petal length and width (columns 2 and 3) score far above the sepal columns
     assert len(one) == 1 and set(one) <= {2, 3} and set(two) == {2, 3}
 
@@ -69,14 +69,14 @@ def test_brute_force_features(classifier):
     # every non-empty subset, including the full feature set, once each
     every_subset = [combo for i in range(1, n_features + 1) for combo in combinations(range(n_features), i)]
     classifier.brute_force_features()
-    assert sorted(map(tuple, classifier._features_index)) == sorted(every_subset)
+    assert sorted(map(tuple, classifier.features.features_index)) == sorted(every_subset)
 
 
 def test_feature_selection_does_not_need_the_pool(classifier):
     # feature selection scores once in-process; it must not start worker processes
     with patch("fitfleet.base.Pool", side_effect=RuntimeError("boom"), ):
         classifier.feature_selection(algorithm=chi2, number_of_features=[1, 2], )
-    assert len(classifier._features_index) == 2
+    assert len(classifier.features.features_index) == 2
 
 
 def test_k_folds_no_shuffle(classifier):
@@ -143,6 +143,7 @@ class FailingModel(ClassifierMixin, BaseEstimator):
 def test_worker_error_propagates_and_pool_recovers(iris_data):
     cls = Classification()
     cls.set(*iris_data, [FailingModel()])
+    cls.on_error = "raise"
     with pytest.raises(RuntimeError, match="fit failed in worker"):
         cls.k_folds(3)
     assert cls._pool is None  # closed: a failed run never leaves a half-broken pool behind
