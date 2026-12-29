@@ -28,6 +28,7 @@ class Features:
         self._steps: list = []
         self._columns: Index[str] = None
         self._schema: ColumnSchema | None = None
+        self._features_index: list[list[int]] | None = None  # column subsets to train on; None = every column
 
     def load_new_data(self, data: pd.DataFrame, schema: ColumnSchema | None = None):
         """Keep `data`. With a schema of a mixed table (categorical columns or missing values) the
@@ -41,6 +42,7 @@ class Features:
             self._raw = self._data
         self._steps = []
         self._columns = data.columns
+        self._features_index = None  # subsets of the previous table don't apply to this one
 
     @property
     def schema(self) -> ColumnSchema | None:
@@ -56,6 +58,23 @@ class Features:
         """How many columns feature indexes choose from: the original columns of a mixed table,
         otherwise the columns of the (preprocessed) matrix."""
         return len(self._columns) if self.mixed else self._data.shape[1]
+
+    @property
+    def features_index(self) -> list[list[int]]:
+        """The column subsets a run trains on, as indexes; one subset of every column unless some were
+        chosen. Assign a list of subsets to choose them, None to go back to every column."""
+        if self.all_features:  # counted now: polynomial_features() may have added columns
+            return [list(range(self.n_selectable))]
+        return self._features_index
+
+    @features_index.setter
+    def features_index(self, subsets: list[list[int]] | None):
+        self._features_index = subsets
+
+    @property
+    def all_features(self) -> bool:
+        """No subsets were chosen: a run uses every column."""
+        return self._features_index is None
 
     def index_names(self) -> list[str] | None:
         """Column names for feature indexes, or None when the indexes refer to generated columns

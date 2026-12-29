@@ -185,3 +185,30 @@ def test_update_data_rejects_another_shape_and_keeps_data(new):
     with pytest.raises(ValueError, match="new data must have same shape as existing data"):
         features.update_data(new)
     np.testing.assert_array_equal(features.data, original)
+
+
+def test_features_index_is_every_column_until_subsets_are_chosen():
+    features = Features()
+    features.load_new_data(pd.DataFrame(np.random.default_rng(0).random((10, 2)), columns=["a", "b"]))
+    assert features.all_features and features.features_index == [[0, 1]]
+    features.polynomial_features(2)  # adds columns after loading: they count too
+    assert features.features_index == [[0, 1, 2, 3, 4]]
+    features.features_index = [[0], [1, 2]]
+    assert not features.all_features and features.features_index == [[0], [1, 2]]
+    features.features_index = None
+    assert features.all_features and features.features_index == [[0, 1, 2, 3, 4]]
+    features.features_index = [[0]]
+    features.load_new_data(pd.DataFrame({"a": [1.0, 2.0]}))  # a new table: old subsets don't apply
+    assert features.all_features and features.features_index == [[0]]
+
+
+def test_choosing_subsets_then_greedy_search_goes_back_to_every_column():
+    from sklearn.linear_model import LinearRegression
+    from fitfleet.regression import Regression
+    run = Regression()
+    run.forward_selection()  # before set(): set() clears it, as always
+    run.set(np.random.default_rng(0).random((20, 3)), np.arange(20.0), [LinearRegression()])
+    run.brute_force_features()
+    assert not run.features.all_features and len(run.features.features_index) == 7
+    run.backward_elimination()
+    assert run.features.all_features

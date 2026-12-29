@@ -114,8 +114,7 @@ def test_halving_drops_a_useless_model(iris):
     with Classification() as run:
         run.random_state = 0
         run.set(pd.concat([noise, X.add_suffix("_real")], axis=1), y, [LogisticRegression(max_iter=500)])
-        run._features_index = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1], [2, 3], [4, 5], [6, 7], [0, 4], [1, 5], [2, 6]]
-        run._all_features = False
+        run.features.features_index = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1], [2, 3], [4, 5], [6, 7], [0, 4], [1, 5], [2, 6]]
         run.search("halving", factor=3, min_rows=45)
         results = run.k_folds(3)
         assert all(any(i >= 4 for i in r.features_index) for r in results)  # survivors use real columns

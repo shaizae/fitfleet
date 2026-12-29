@@ -8,7 +8,8 @@ carries the execution_id and stage_id of the batch it belongs to and:
   ExecutionTracker.tasks_done() and records worker pids and worker time on the batch stage;
 - on failure attaches `fitfleet_task` (execution_id, stage_id, pid, the configuration, the raising
   frame) to the exception and re-raises it unchanged. Exception attributes survive pickling, so
-  the parent knows exactly which configuration failed, in which process and where.
+  the parent knows exactly which configuration failed, in which process and where
+  (with BaseML.on_error = "skip", workers.SkipFailures sends it back instead of raising it).
 
 Only the parent process writes the logs, so records are never mixed between processes.
 """

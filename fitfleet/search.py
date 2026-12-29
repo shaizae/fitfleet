@@ -17,7 +17,7 @@ trains each batch in the process pool, so every round still uses every core.
             that helps most, until no step improves the score. n^2/2 subsets, not 2^n.
 
 `Evaluate` is evaluate(candidates, rows, description) -> results, each with
-.candidate_id = its index in `candidates`; rows are the row indexes to use (None = all rows).
+.candidate_id = its index in `candidates` (one that failed to train has no result); rows are the row indexes to use (None = all rows).
 """
 from __future__ import annotations
 
@@ -279,6 +279,8 @@ def successive_halving(evaluate: Evaluate, candidates: list[Candidate], subsampl
         keep = max(1, math.ceil(len(candidates) / factor))
         ranked = rank(results, criteria, n_columns)[:keep]
         candidates = [candidates[r.candidate_id] for r in ranked]
+        if not candidates:  # every one of them failed to train
+            break
     return results
 
 

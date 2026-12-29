@@ -69,7 +69,8 @@ with Classification() as run:
   encodings on the same folds, search them like a hyper-parameter:
   `run.set_hyper_parameters({"categorical_encoding": ["onehot", "target"]})`.
 - A saved model takes raw rows: text, unseen categories, new dates and missing values are encoded the same way.
-- polars DataFrames are accepted wherever pandas ones are.
+- polars DataFrames are accepted wherever pandas ones are. `set()` also takes a 2-D NumPy array; its columns
+  are named `x0`, `x1`, ...
 <!-- --8<-- [end:mixed-data] -->
 
 ## Data from PostgreSQL
@@ -538,6 +539,9 @@ Renamed in 0.2: `fetchers` -> `features`, `fetcher_selection()` -> `feature_sele
   little from run to run. Set `run.random_state = 0` (or `random_state` in `[run]`) for repeatable results.
 - Results carry metrics and predictions only. `filter_by()` (or `refit(results)`) fits the chosen
   models; the fitted model is a scikit-learn `Pipeline` that takes raw rows.
+- A configuration that raises while training doesn't stop the run: it is left out of the results, with a
+  warning, and listed in `run.failed_configurations` (model, params, error). The run raises only if every
+  configuration failed. `run.on_error = "raise"` stops at the first error instead.
 - The worker pool is reused across runs on the same object. Use `with Classification() as c:` or
   call `c.close()` to stop the workers.
 <!-- --8<-- [end:usage-notes] -->

@@ -29,7 +29,7 @@ from fitfleet.significance import DEFAULT_ALPHA, compare_to_best
 from fitfleet.splitting import SplittingMixin
 from fitfleet.target import Target
 from fitfleet.tracking import TrackedTask, current_stage, stage, tracked
-from fitfleet.workers import init_worker, predict_with_proba, select_k_best_many
+from fitfleet.workers import FailedTask, SkipFailures, init_worker, predict_with_proba, select_k_best_many
 from fitfleet.train_data import TrainData, fit_weighted, full_estimator, weight_key
 from fitfleet.utils import Sound, ValidationType, is_fitted, create_shared_memory, run_block_name, SharedMemory
 from fitfleet.utils.feature_selection import brute_force, fill_missing, select_k_best_columns
@@ -40,6 +40,9 @@ from fitfleet.utils.sound import play_wav
 # Start workers as fresh interpreters on every OS. Linux defaults to fork(), which can deadlock
 # when the pool is created from a threaded program (e.g. a threaded caller).
 _MP_CONTEXT = multiprocessing.get_context("spawn")
+
+ON_ERROR = ("skip", "raise")
+MAX_FAILURE_RECORDS = 20  # failed configurations a batch writes to the execution log, with tracebacks
 
 
 class BaseML(RunsMixin, SplittingMixin, ABC):
@@ -65,6 +68,10 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
     # tasks per worker k_folds aims for when it splits folds: enough that a slow task doesn't leave
     # the others idle at the end
     tasks_per_worker: int = 4
+    # A configuration that raises while training: "skip" leaves it out of the results, lists it in
+    # failed_configurations and warns (the run raises only if every configuration failed); "raise"
+    # stops the run at the first error.
+    on_error: str = "skip"
     # brute_force_features() refuses more subsets than this (2^n - 1 grows fast).
     max_feature_combinations: int = 50_000
     # e.g. np.float32: halves shared memory and copy time; may change results slightly.
@@ -87,8 +94,6 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         self.sound = Sound(sound)
         self._log_dir = Path(log_dir)
         self._sound_finalizer = None
-        self._features_index: list[list[int]] = None
-        self._all_features = True  # use every column of the (transformed) data
         self._hyper_parameter: dict[str, list[Any]] = {}
         self.features = None
         self.targets = None
@@ -110,6 +115,9 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         self._search = SearchSettings()
         self._feature_search: FeatureSearch | None = None
         self.search_log: list[dict] = []  # one entry per round of the last run
+        # the configurations of the last run that raised: model, params, features_index, error
+        self.failed_configurations: list[dict] = []
+        self._first_error: Exception | None = None  # raised when no configuration could be trained
         self.study = None  # the optuna Study of the last run with search("optuna")
         # ExecutionTracker of the last run (its own one, or the enclosing tracker when the run was
         # started inside a tracked execution). Users see it only through the three log properties.
@@ -126,7 +134,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
 
         `features` may mix numeric, boolean, categorical (text / pandas category), ordinal and
         date and free-text columns and hold missing values; see fitfleet.schema and fitfleet.encoding.
-        pandas or polars input. Kinds are detected; declare them to override: `categorical` (e.g.
+        pandas, polars or a 2-D NumPy array (its columns are named x0, x1, ...). Kinds are detected; declare them to override: `categorical` (e.g.
         codes stored as numbers), `numeric`, `ordinal` ({column: [values, lowest first]}),
         `datetime` (text to parse as dates) and `text` (free text, embedded as numbers).
 
@@ -151,7 +159,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         model whose fit() takes no sample_weight trains unweighted, with a warning), and every
         metric is weighted by the weights of the rows it scores. The weights follow the rows:
         time= sorting, feature_selection's hold-out and halving rounds keep them aligned."""
-        features, target = to_pandas(features), to_pandas(target)
+        features, target = self._as_table(features), to_pandas(target)
         if isinstance(target, Series):
             target = target.to_numpy(copy=True)
         group_values = None
@@ -166,8 +174,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
             times = self._time_values(time, features, len(target))
             order = np.argsort(times, kind="stable")  # equal times keep their order
             if (order != np.arange(len(order))).any():
-                features = (features.iloc[order].reset_index(drop=True) if isinstance(features, DataFrame)
-                            else np.asarray(features)[order])
+                features = features.iloc[order].reset_index(drop=True)
                 target = np.asarray(target)[order]
                 if group_values is not None:
                     group_values = group_values[order]
@@ -202,10 +209,21 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         self.targets = Target(encode=self._encode_target)
         self.targets.load_new_data(target)
 
-        self._features_index = [list(range(self.features.n_selectable))]
-        self._all_features = True
         self._feature_search = None
         self._train_data = [TrainData(model, self.results_type) for model in models]
+
+    @staticmethod
+    def _as_table(features) -> DataFrame:
+        """set()'s features as a DataFrame. A NumPy array is wrapped, not copied, unless it holds objects."""
+        features = to_pandas(features)
+        if isinstance(features, np.ndarray):
+            if features.ndim != 2:
+                raise ValueError(f"features must be 2-D (rows x columns), not shape {features.shape}")
+            features = DataFrame(features, columns=[f"x{i}" for i in range(features.shape[1])], copy=False)
+            return features.infer_objects()  # an object array may hold number columns next to text
+        if not isinstance(features, DataFrame):
+            raise TypeError(f"features must be a DataFrame or a 2-D numpy array, not {type(features).__name__}")
+        return features
 
     @staticmethod
     def _group_codes(values, n_rows: int) -> np.ndarray | None:
@@ -454,6 +472,9 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
             pass
 
     def _run(self, func, tasks: list, desc: str) -> list:
+        """Run the tasks in the pool; their results in arrival order, FailedTask for those that raised."""
+        if self.on_error not in ON_ERROR:
+            raise ValueError(f"on_error must be one of {list(ON_ERROR)}, not {self.on_error!r}")
         # Longest tasks first, so one slow model doesn't start last and leave the
         # other workers idle at the end.
         tasks = sorted(tasks, key=lambda task: task.cost(), reverse=True)
@@ -464,6 +485,8 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         tracker, stage_id = current_stage()
         if tracker is not None:  # tasks report their pid / timing, and failures say which configuration
             func = TrackedTask(func, tracker.execution_id, stage_id)
+        if self.on_error == "skip":
+            func = SkipFailures(func)
         try:
             outcomes = list(tqdm(pool.imap_unordered(func, tasks, chunksize=chunksize),
                                  total=len(tasks), desc=desc))
@@ -472,7 +495,10 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
             if tracker is not None:
                 tracker.task_failed(e, parent=stage_id)
             raise
-        return outcomes if tracker is None else tracker.tasks_done(outcomes, parent=stage_id)
+        failed = [o for o in outcomes if isinstance(o, FailedTask)]
+        if failed:
+            outcomes = [o for o in outcomes if not isinstance(o, FailedTask)]
+        return failed + (outcomes if tracker is None else tracker.tasks_done(outcomes, parent=stage_id))
 
     # ------------------------------------------------------------------ data
     def _start_run(self) -> str:
@@ -534,16 +560,11 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
             features = features.astype(self.features_dtype, copy=False)
         return np.ascontiguousarray(features)
 
-    def _feature_sets(self) -> list:
-        if self._all_features:
-            return [list(range(self.features.n_selectable))]
-        return self._features_index
-
     def _space(self) -> CandidateSpace:
         if ENCODING_PARAM in self._hyper_parameter and not self.features.mixed:
             raise ValueError(f"{ENCODING_PARAM} is searched only for tables with categorical, date, text "
                              f"columns or missing values; this table is purely numeric")
-        return CandidateSpace([td.model for td in self._train_data], self._feature_sets(), self._hyper_parameter)
+        return CandidateSpace([td.model for td in self._train_data], self.features.features_index, self._hyper_parameter)
 
     def _task(self, candidate: Candidate, candidate_id: int, X: SharedMemory, y: SharedMemory,
               preprocessing: list) -> TrainData:
@@ -613,7 +634,19 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         strategy = (f"{self._feature_search.direction} feature selection" if self._feature_search is not None
                     else f"{self._search.strategy} search")
         with stage(f"Search ({strategy})", operation=f"choose and train configurations: {strategy}") as s:
+            self.failed_configurations, self._first_error = [], None
             results = self._execute_search(evaluate, rows, n_splits, min_steps)
+            failed, first_error = self.failed_configurations, self._first_error
+            self._first_error = None
+            if failed:
+                s.annotate(configurations_failed=len(failed))
+                if not results:
+                    first_error.add_note(f"every configuration failed ({len(failed)}); this is the first error")
+                    raise first_error
+                first = failed[0]
+                warnings.warn(f"{len(failed)} configuration(s) failed and were left out of the results (all of them: "
+                              f"failed_configurations; on_error = 'raise' stops at the first). First: "
+                              f"{first['model']} {first['params']}: {first['error']}", stacklevel=5)
             for result in results:  # so a result's own report can name its features without refit()
                 self._describe_data(result)
             s.annotate(configurations_trained=len(results), rounds=len(self.search_log) or 1)
@@ -695,9 +728,35 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         with stage(f"Train batch: {desc}", operation=f"train {what} in the process pool",
                    configurations=n_configurations, tasks=len(tasks), processes=self._process_limit):
             results = self._run(func, tasks, desc)
+            failed = {}  # one failure per configuration: its other fold ranges usually fail the same way
+            for r in results:
+                if isinstance(r, FailedTask):
+                    failed.setdefault(r.candidate_id, r.error)
+            if failed:
+                self._record_failures(failed, tasks)
+                results = [r for r in results if r.candidate_id not in failed]
         # arrival order varies; keep runs reproducible (the parts of a configuration in fold order)
         results.sort(key=lambda r: (r.candidate_id, getattr(r, "fold_start", 0) or 0))
         return results
+
+    def _record_failures(self, failed: dict[int, Exception], tasks: list) -> None:
+        """Add a batch's failed configurations ({candidate_id: exception}) to failed_configurations and,
+        the first MAX_FAILURE_RECORDS of them, to the execution log."""
+        tracker, stage_id = current_stage()
+        by_id = {td.candidate_id: td for td in tasks if td.candidate_id in failed}
+        for n, candidate_id in enumerate(sorted(failed)):
+            error, td = failed[candidate_id], by_id[candidate_id]
+            if self._first_error is None:
+                self._first_error = error
+            if tracker is not None and n < MAX_FAILURE_RECORDS:
+                tracker.task_failed(error, parent=stage_id)
+            values = td.model.get_params(deep=False) if hasattr(td.model, "get_params") else vars(td.model)
+            params = {k: values[k] for k in self._hyper_parameter if k in values}
+            if td.encoding_searched:
+                params[ENCODING_PARAM] = td.encoding
+            self.failed_configurations.append({
+                "model": type(td.model).__name__, "params": params, "features_index": td.features_index,
+                "error": f"{type(error).__name__}: {error}"})
 
     def score_holdout(self, results=None, criteria=None) -> list:
         """Score configurations on the hold-out of the last time_series_split(holdout=...).
@@ -778,11 +837,10 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
             features = fill_missing(raw)
         # One scoring pass serves every k; no process pool needed.
         if mixed:
-            self._features_index = select_k_best_columns(algorithm, features, target, number_of_features,
-                                                         self.features.schema)
+            self.features.features_index = select_k_best_columns(algorithm, features, target, number_of_features,
+                                                                 self.features.schema)
         else:
-            self._features_index = select_k_best_many(algorithm, features, target, number_of_features)
-        self._all_features = False
+            self.features.features_index = select_k_best_many(algorithm, features, target, number_of_features)
         self._feature_search = None
 
     def _encoder_options(self) -> dict:
@@ -814,8 +872,7 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         if total > self.max_feature_combinations:
             raise ValueError(f"{n} features give {total:,} subsets (limit {self.max_feature_combinations:,}). "
                              f"Use feature_selection(), or raise {type(self).__name__}.max_feature_combinations.")
-        self._features_index = [[int(i) for i in combo] for combo in brute_force(np.arange(n))]
-        self._all_features = False
+        self.features.features_index = [[int(i) for i in combo] for combo in brute_force(np.arange(n))]
         self._feature_search = None
 
     def forward_selection(self, max_features: int | None = None, tol: float = 0.0):
@@ -826,7 +883,8 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         search = FeatureSearch("forward", max_features=max_features, tol=tol)
         search.validate()
         self._feature_search = search
-        self._all_features = True
+        if self.features is not None:
+            self.features.features_index = None
 
     def backward_elimination(self, min_features: int = 1, tol: float = 0.0):
         """Start with every feature and keep removing the one whose removal leaves the best
@@ -834,7 +892,8 @@ class BaseML(RunsMixin, SplittingMixin, ABC):
         search = FeatureSearch("backward", min_features=min_features, tol=tol)
         search.validate()
         self._feature_search = search
-        self._all_features = True
+        if self.features is not None:
+            self.features.features_index = None
 
     # ------------------------------------------------------------------ results
     def filter_by(self, criteria=None, top: int | None = None, at_least: float | None = None,

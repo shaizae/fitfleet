@@ -1,9 +1,13 @@
 import gc
 import multiprocessing
+import pickle
 import time
 import warnings
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import islice
+from multiprocessing.pool import ExceptionWithTraceback
+from typing import Any, Callable
 
 import numpy as np
 from sklearn.base import clone
@@ -26,6 +30,41 @@ def init_worker():
     if multiprocessing.parent_process() is not None:  # never in the user's own process
         gc.collect()
         gc.freeze()
+
+
+@dataclass(slots=True)
+class FailedTask:
+    """What a task that raised sends back instead of its result: the configuration and the exception."""
+    candidate_id: int
+    error: Any  # ExceptionWithTraceback in the worker; pickling turns it into the exception itself
+
+
+@dataclass(slots=True)
+class SkipFailures:
+    """Picklable wrapper around a pool function: a task that raises returns a FailedTask, so one bad
+    configuration doesn't cost the run the others. KeyboardInterrupt / SystemExit still stop it."""
+    func: Callable[[Any], Any]
+
+    def __call__(self, task):
+        try:
+            return self.func(task)
+        except Exception as exc:  # noqa: BLE001 - whatever a model raises
+            return FailedTask(task.candidate_id, _portable(exc))
+
+
+def _portable(exc: Exception):
+    """The exception with its worker traceback as text, as Pool sends it. One that can't be pickled
+    and rebuilt (it would break the pool in the parent) becomes a RuntimeError with the same message."""
+    error = ExceptionWithTraceback(exc, exc.__traceback__)
+    try:
+        pickle.loads(pickle.dumps(error))
+        return error
+    except Exception:  # noqa: BLE001
+        replacement = RuntimeError(f"{type(exc).__name__}: {exc}")
+        replacement.fitfleet_task = getattr(exc, "fitfleet_task", None)
+        plain = ExceptionWithTraceback(replacement, None)
+        plain.tb = error.tb
+        return plain
 
 
 def _single_threaded(model):

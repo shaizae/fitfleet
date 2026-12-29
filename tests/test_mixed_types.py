@@ -140,7 +140,7 @@ def test_feature_subsets_are_original_columns():
         cls.random_state = 0
         cls.set(X, y, [RandomForestClassifier(30, random_state=0)])
         cls.brute_force_features()
-        assert len(cls._features_index) == 2 ** 4 - 1  # 4 columns, not the one-hot width
+        assert len(cls.features.features_index) == 2 ** 4 - 1  # 4 columns, not the one-hot width
         results = cls.k_folds(3)
         best = max(results, key=lambda r: (r.accuracy, -len(r.features_index)))
         assert set(best.features_index) == {0, 3}  # city and card
@@ -163,7 +163,7 @@ def test_feature_selection_uses_mutual_information_for_categories():
         cls.random_state = 0
         cls.set(X, y, [RandomForestClassifier(30, random_state=0)])
         cls.feature_selection(mutual_info_classif, [1, 2])
-        assert len(cls._features_index) == 2
+        assert len(cls.features.features_index) == 2
         with pytest.raises(ValueError, match="mutual_info"):
             cls.feature_selection(f_classif, [1])
 
